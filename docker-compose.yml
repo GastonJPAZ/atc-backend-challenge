@@ -1,4 +1,5 @@
 version: '3.7'
+
 services:
   api:
     image: atc-challenge:dev
@@ -24,3 +25,8 @@ services:
       EVENT_INTERVAL_SECONDS: 10
       REQUESTS_PER_MINUTE: 60
       EVENT_PUBLISHER_URL: http://api:3000/events
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    restart: always
