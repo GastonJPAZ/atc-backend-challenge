@@ -5,15 +5,18 @@ import { GetAvailabilityQuery } from '../commands/get-availaiblity.query';
 import { Club } from '../model/club';
 import { Court } from '../model/court';
 import { Slot } from '../model/slot';
+import { ICacheService } from '../ports/cache.interface';
 import { GetAvailabilityHandler } from './get-availability.handler';
 
 describe('GetAvailabilityHandler', () => {
   let handler: GetAvailabilityHandler;
   let client: FakeAlquilaTuCanchaClient;
+  let cache: FakeCacheService;
 
   beforeEach(() => {
     client = new FakeAlquilaTuCanchaClient();
-    handler = new GetAvailabilityHandler(client);
+    cache = new FakeCacheService();
+    handler = new GetAvailabilityHandler(client, cache);
   });
 
   it('returns the availability', async () => {
@@ -55,5 +58,16 @@ class FakeAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
     return this.slots[
       `${clubId}_${courtId}_${moment(date).format('YYYY-MM-DD')}`
     ];
+  }
+}
+
+class FakeCacheService implements ICacheService {
+  async get<T>(): Promise<T | null> {
+    return null;
+  }
+  async set<T>(): Promise<void> {}
+  async invalidate(): Promise<void> {}
+  async ttl(): Promise<number | null> {
+    return null;
   }
 }
