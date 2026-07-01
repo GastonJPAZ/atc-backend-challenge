@@ -6,7 +6,7 @@ import { z } from 'nestjs-zod/z';
 import { ClubUpdatedEvent } from '../../domain/events/club-updated.event';
 import { CourtUpdatedEvent } from '../../domain/events/court-updated.event';
 import { SlotBookedEvent } from '../../domain/events/slot-booked.event';
-import { SlotAvailableEvent } from '../../domain/events/slot-cancelled.event';
+import { SlotAvailableEvent } from '../../domain/events/slot-available.event';
 
 const SlotSchema = z.object({
   price: z.number(),

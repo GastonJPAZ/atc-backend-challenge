@@ -7,7 +7,7 @@ import { z } from 'nestjs-zod/z';
 import {
   ClubWithAvailability,
   GetAvailabilityQuery,
-} from '../../domain/commands/get-availaiblity.query';
+} from '../../domain/commands/get-availability.query';
 
 const GetAvailabilitySchema = z.object({
   placeId: z.string(),

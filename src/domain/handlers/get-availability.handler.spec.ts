@@ -1,7 +1,7 @@
 import * as moment from 'moment';
 
 import { AlquilaTuCanchaClient } from '../../domain/ports/aquila-tu-cancha.client';
-import { GetAvailabilityQuery } from '../commands/get-availaiblity.query';
+import { GetAvailabilityQuery } from '../commands/get-availability.query';
 import { Club } from '../model/club';
 import { Court } from '../model/court';
 import { Slot } from '../model/slot';

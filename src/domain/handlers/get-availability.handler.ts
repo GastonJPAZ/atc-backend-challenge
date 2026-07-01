@@ -4,7 +4,7 @@ import { IQueryHandler, QueryHandler } from '@nestjs/cqrs';
 import {
   ClubWithAvailability,
   GetAvailabilityQuery,
-} from '../commands/get-availaiblity.query';
+} from '../commands/get-availability.query';
 import {
   ALQUILA_TU_CANCHA_CLIENT,
   AlquilaTuCanchaClient,
