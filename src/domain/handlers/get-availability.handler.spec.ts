@@ -7,6 +7,45 @@ import { Court } from '../model/court';
 import { Slot } from '../model/slot';
 import { GetAvailabilityHandler } from './get-availability.handler';
 
+const buildClub = (overrides: Partial<Club> = {}): Club => ({
+  id: 1,
+  permalink: 'club',
+  name: 'Club',
+  logo: 'logo.png',
+  logo_url: 'http://logo',
+  background: 'bg.jpg',
+  background_url: 'http://bg',
+  location: { name: 'loc', city: 'City', lat: '0', lng: '0' },
+  zone: {
+    id: 1,
+    name: 'Zone',
+    full_name: 'Zone, Prov, Country',
+    placeid: 'placeid',
+    country: { id: 1, name: 'Argentina', iso_code: 'ar' },
+  },
+  props: { sponsor: false, favorite: false, stars: '5.00', payment: false },
+  attributes: [],
+  openhours: [{ day_of_week: 6, open_time: 9, close_time: 24, open: true }],
+  ...overrides,
+});
+
+const buildCourt = (overrides: Partial<Court> = {}): Court => ({
+  id: 1,
+  name: 'Court',
+  attributes: { floor: 'synthetic', light: true, roofed: true, beelup: false },
+  sports: [],
+  ...overrides,
+});
+
+const buildSlot = (start: string): Slot => ({
+  price: 1000,
+  duration: 60,
+  datetime: `2022-08-25 ${start}`,
+  start,
+  end: '23:00',
+  _priority: 0,
+});
+
 describe('GetAvailabilityHandler', () => {
   let handler: GetAvailabilityHandler;
   let client: FakeAlquilaTuCanchaClient;
@@ -18,10 +57,10 @@ describe('GetAvailabilityHandler', () => {
 
   it('returns the availability', async () => {
     client.clubs = {
-      '123': [{ id: 1 }],
+      '123': [buildClub({ id: 1 })],
     };
     client.courts = {
-      '1': [{ id: 1 }],
+      '1': [buildCourt({ id: 1 })],
     };
     client.slots = {
       '1_1_2022-12-05': [],
@@ -33,40 +72,27 @@ describe('GetAvailabilityHandler', () => {
       new GetAvailabilityQuery(placeId, date),
     );
 
-    expect(response).toEqual([{ id: 1, courts: [{ id: 1, available: [] }] }]);
+    expect(response).toEqual([
+      { ...buildClub({ id: 1 }), courts: [{ ...buildCourt({ id: 1 }), available: [] }] },
+    ]);
   });
 
   describe('characterization (golden master)', () => {
     const placeId = 'ChIJ-golden-master';
     const date = moment('2022-08-25').toDate();
 
-    const slot = (start: string): Slot => ({
-      price: 1000,
-      duration: 60,
-      datetime: `2022-08-25 ${start}:00`,
-      start,
-      end: '23:00',
-      _priority: 1,
-    });
-
     it('composes clubs -> courts -> slots preserving upstream order and static fields', async () => {
       client.clubs = {
-        [placeId]: [
-          { id: 1, name: 'Loyal', openhours: [{ day_of_week: 1, open: true }] },
-          { id: 2, name: 'Balon', openhours: [{ day_of_week: 1, open: true }] },
-        ],
+        [placeId]: [buildClub({ id: 1, name: 'Loyal' }), buildClub({ id: 2, name: 'Balon' })],
       };
       client.courts = {
-        '1': [
-          { id: 11, name: 'Cancha 1', attributes: { floor: 'cesped' } },
-          { id: 12, name: 'Cancha 2', attributes: { floor: 'cemento' } },
-        ],
-        '2': [{ id: 21, name: 'Cancha 3', attributes: { floor: 'cesped' } }],
+        '1': [buildCourt({ id: 11, name: 'Cancha 1' }), buildCourt({ id: 12, name: 'Cancha 2' })],
+        '2': [buildCourt({ id: 21, name: 'Cancha 3' })],
       };
       client.slots = {
-        '1_11_2022-08-25': [slot('10:00'), slot('11:00')],
-        '1_12_2022-08-25': [slot('18:00')],
-        '2_21_2022-08-25': [slot('09:00')],
+        '1_11_2022-08-25': [buildSlot('10:00'), buildSlot('11:00')],
+        '1_12_2022-08-25': [buildSlot('18:00')],
+        '2_21_2022-08-25': [buildSlot('09:00')],
       };
 
       const response = await handler.execute(
@@ -75,35 +101,16 @@ describe('GetAvailabilityHandler', () => {
 
       expect(response).toEqual([
         {
-          id: 1,
-          name: 'Loyal',
-          openhours: [{ day_of_week: 1, open: true }],
+          ...buildClub({ id: 1, name: 'Loyal' }),
           courts: [
-            {
-              id: 11,
-              name: 'Cancha 1',
-              attributes: { floor: 'cesped' },
-              available: [slot('10:00'), slot('11:00')],
-            },
-            {
-              id: 12,
-              name: 'Cancha 2',
-              attributes: { floor: 'cemento' },
-              available: [slot('18:00')],
-            },
+            { ...buildCourt({ id: 11, name: 'Cancha 1' }), available: [buildSlot('10:00'), buildSlot('11:00')] },
+            { ...buildCourt({ id: 12, name: 'Cancha 2' }), available: [buildSlot('18:00')] },
           ],
         },
         {
-          id: 2,
-          name: 'Balon',
-          openhours: [{ day_of_week: 1, open: true }],
+          ...buildClub({ id: 2, name: 'Balon' }),
           courts: [
-            {
-              id: 21,
-              name: 'Cancha 3',
-              attributes: { floor: 'cesped' },
-              available: [slot('09:00')],
-            },
+            { ...buildCourt({ id: 21, name: 'Cancha 3' }), available: [buildSlot('09:00')] },
           ],
         },
       ]);
@@ -122,8 +129,8 @@ describe('GetAvailabilityHandler', () => {
 });
 
 class FakeAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
-  clubs: Record<string, (Club & Record<string, unknown>)[]> = {};
-  courts: Record<string, (Court & Record<string, unknown>)[]> = {};
+  clubs: Record<string, Club[]> = {};
+  courts: Record<string, Court[]> = {};
   slots: Record<string, Slot[]> = {};
   async getClubs(placeId: string): Promise<Club[]> {
     return this.clubs[placeId];

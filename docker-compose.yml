@@ -13,6 +13,13 @@ services:
       - 3000:3000
     environment:
       ATC_BASE_URL: http://mock:4000
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      - redis
+  redis:
+    image: redis:7-alpine
+    ports:
+      - 6379:6379
   mock:
     image: atc-challenge:dev
     command: node /usr/src/app/mock/server.js
