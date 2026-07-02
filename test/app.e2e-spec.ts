@@ -8,7 +8,10 @@ import { AppModule } from './../src/app.module';
 
 jest.setTimeout(60_000);
 
-describe('AppController (e2e)', () => {
+const describeContract =
+  process.env.RUN_E2E_MOCK === '1' ? describe : describe.skip;
+
+describeContract('AppController (e2e) — contract vs real mock', () => {
   let app: INestApplication;
   let http: HttpService;
 
