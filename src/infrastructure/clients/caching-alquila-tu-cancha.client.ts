@@ -3,7 +3,7 @@ import { Court } from '../../domain/model/court';
 import { Slot } from '../../domain/model/slot';
 import { AlquilaTuCanchaClient } from '../../domain/ports/aquila-tu-cancha.client';
 import { CachePort } from '../../domain/ports/cache.port';
-import { clubsKey, courtsKey, slotsKey } from '../cache/cache-keys';
+import { clubsKey, courtsKey, slotsKey } from '../../domain/ports/cache-keys';
 import { Priority, SlidingWindowRateLimiter } from '../rate-limit/rate-limiter';
 
 export interface CachingClientOptions {

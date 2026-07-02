@@ -5,7 +5,9 @@ import { CqrsModule } from '@nestjs/cqrs';
 import { Redis } from 'ioredis';
 
 import { ClubUpdatedHandler } from './domain/handlers/club-updated.handler';
+import { CourtUpdatedHandler } from './domain/handlers/court-updated.handler';
 import { GetAvailabilityHandler } from './domain/handlers/get-availability.handler';
+import { SlotAvailabilityChangedHandler } from './domain/handlers/slot-availability-changed.handler';
 import { ALQUILA_TU_CANCHA_CLIENT } from './domain/ports/aquila-tu-cancha.client';
 import { CACHE, CachePort } from './domain/ports/cache.port';
 import { InMemoryCache } from './infrastructure/cache/in-memory-cache.service';
@@ -74,6 +76,8 @@ function envNumber(
     },
     GetAvailabilityHandler,
     ClubUpdatedHandler,
+    CourtUpdatedHandler,
+    SlotAvailabilityChangedHandler,
   ],
 })
 export class AppModule {}
