@@ -9,6 +9,12 @@ import { GetAvailabilityHandler } from './get-availability.handler';
 
 import { buildClub, buildCourt, buildSlot } from '../../../test/builders';
 
+const flushMicrotasks = async () => {
+  for (let i = 0; i < 10; i++) {
+    await Promise.resolve();
+  }
+};
+
 describe('GetAvailabilityHandler', () => {
   let handler: GetAvailabilityHandler;
   let client: FakeAlquilaTuCanchaClient;
@@ -87,6 +93,63 @@ describe('GetAvailabilityHandler', () => {
       );
 
       expect(response).toEqual([]);
+    });
+  });
+
+  describe('parallelism', () => {
+    const query = new GetAvailabilityQuery(
+      'place',
+      moment('2022-08-25').toDate(),
+    );
+
+    const buildInner = (): jest.Mocked<AlquilaTuCanchaClient> => ({
+      getClubs: jest.fn(),
+      getCourts: jest.fn(),
+      getAvailableSlots: jest.fn(),
+    });
+
+    it('fetches courts for all clubs concurrently', async () => {
+      const resolvers: Array<(courts: Court[]) => void> = [];
+      const inner = buildInner();
+      inner.getClubs.mockResolvedValue([
+        buildClub({ id: 1 }),
+        buildClub({ id: 2 }),
+      ]);
+      inner.getCourts.mockImplementation(
+        () => new Promise<Court[]>((resolve) => resolvers.push(resolve)),
+      );
+      inner.getAvailableSlots.mockResolvedValue([]);
+      const parallelHandler = new GetAvailabilityHandler(inner);
+
+      const pending = parallelHandler.execute(query);
+      await flushMicrotasks();
+
+      expect(inner.getCourts).toHaveBeenCalledTimes(2);
+
+      resolvers.forEach((resolve) => resolve([]));
+      await pending;
+    });
+
+    it('fetches slots for all courts of a club concurrently', async () => {
+      const resolvers: Array<(slots: Slot[]) => void> = [];
+      const inner = buildInner();
+      inner.getClubs.mockResolvedValue([buildClub({ id: 1 })]);
+      inner.getCourts.mockResolvedValue([
+        buildCourt({ id: 11 }),
+        buildCourt({ id: 12 }),
+      ]);
+      inner.getAvailableSlots.mockImplementation(
+        () => new Promise<Slot[]>((resolve) => resolvers.push(resolve)),
+      );
+      const parallelHandler = new GetAvailabilityHandler(inner);
+
+      const pending = parallelHandler.execute(query);
+      await flushMicrotasks();
+
+      expect(inner.getAvailableSlots).toHaveBeenCalledTimes(2);
+
+      resolvers.forEach((resolve) => resolve([]));
+      await pending;
     });
   });
 });
