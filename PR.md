@@ -1,6 +1,6 @@
 # Optimización del servicio de disponibilidad (ATC)
 
-Optimicé `GET /search` para que responda rápido, con datos frescos, soportando alto tráfico y degradando con elegancia si la mock (fuente de verdad) está caída — respetando la arquitectura hexagonal + CQRS existente.
+Optimicé `GET /search` para que responda rápido, con datos frescos, soportando alto tráfico y degradando con elegancia si la mock (fuente de verdad) está caída — respetando la arquitectura hexagonal + CQRS (Command Query Responsibility Segregation) existente.
 
 ## El problema
 
