@@ -2,7 +2,7 @@ import * as moment from 'moment';
 
 import { AlquilaTuCanchaClient } from '../../domain/ports/aquila-tu-cancha.client';
 import { GetAvailabilityQuery } from '../commands/get-availaiblity.query';
-import { Club } from '../model/club';
+import { Club, Zone } from '../model/club';
 import { Court } from '../model/court';
 import { Slot } from '../model/slot';
 import { GetAvailabilityHandler } from './get-availability.handler';
@@ -17,11 +17,13 @@ describe('GetAvailabilityHandler', () => {
   });
 
   it('returns the availability', async () => {
+    // Este test solo verifica la composición por id, por eso use fixtures
+    // parciales casteadas al tipo (los modelos ahora tienen campos obligatorios).
     client.clubs = {
-      '123': [{ id: 1 }],
+      '123': [{ id: 1 } as Club],
     };
     client.courts = {
-      '1': [{ id: 1 }],
+      '1': [{ id: 1 } as Court],
     };
     client.slots = {
       '1_1_2022-12-05': [],
@@ -41,6 +43,9 @@ class FakeAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
   clubs: Record<string, Club[]> = {};
   courts: Record<string, Court[]> = {};
   slots: Record<string, Slot[]> = {};
+  async getZones(): Promise<Zone[]> {
+    return [];
+  }
   async getClubs(placeId: string): Promise<Club[]> {
     return this.clubs[placeId];
   }

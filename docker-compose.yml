@@ -13,6 +13,11 @@ services:
       - 3000:3000
     environment:
       ATC_BASE_URL: http://mock:4000
+      # Usa Redis como backend del cache (persiste entre reinicios de la API).
+      CACHE_STORE: redis
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      - redis
   mock:
     image: atc-challenge:dev
     command: node /usr/src/app/mock/server.js
@@ -24,3 +29,15 @@ services:
       EVENT_INTERVAL_SECONDS: 10
       REQUESTS_PER_MINUTE: 60
       EVENT_PUBLISHER_URL: http://api:3000/events
+  redis:
+    image: redis:7-alpine
+    # --appendonly yes activa la persistencia a disco (AOF): el cache sobrevive
+    # también a reinicios del propio Redis.
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    ports:
+      - 6379:6379
+
+volumes:
+  redis-data:
