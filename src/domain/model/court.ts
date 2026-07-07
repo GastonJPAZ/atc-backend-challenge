@@ -1,4 +1,12 @@
 export interface Court {
   id: number;
-  // TODO: fill
+  name?: string;
+  attributes?: {
+    floor?: string;
+    light?: boolean;
+    roofed?: boolean;
+    [key: string]: unknown;
+  };
+  sports?: unknown[];
+  [key: string]: unknown;
 }
