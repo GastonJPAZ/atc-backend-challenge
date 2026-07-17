@@ -6,9 +6,9 @@ FROM node:16.17-alpine As development
 
 WORKDIR /usr/src/app
 
-COPY --chown=node:node package.json yarn.lock ./
+COPY --chown=node:node package.json package-lock.json ./
 
-RUN yarn
+RUN npm ci
 
 COPY --chown=node:node . .
 
@@ -22,21 +22,17 @@ FROM node:16.7-alpine As build
 
 WORKDIR /usr/src/app
 
-COPY --chown=node:node package.json yarn.lock ./
+COPY --chown=node:node package.json package-lock.json ./
 
-# In order to run `yarn build` we need access to the Nest CLI.
-# The Nest CLI is a dev dependency,
-# In the previous development stage we ran `yarn` which installed all dependencies.
-# So we can copy over the node_modules directory from the development image into this build image.
 COPY --chown=node:node --from=development /usr/src/app/node_modules ./node_modules
 
 COPY --chown=node:node . .
 
-RUN yarn build
+RUN npm run build
 
 ENV NODE_ENV production
 
-RUN yarn --production
+RUN npm ci --production
 
 USER node
 
