@@ -1,13 +1,15 @@
-import { Logger } from '@nestjs/common';
 import { EventsHandler, IEventHandler } from '@nestjs/cqrs';
 
+import { RedisService } from '../../infrastructure/cache';
 import { ClubUpdatedEvent } from '../events/club-updated.event';
 
 @EventsHandler(ClubUpdatedEvent)
 export class ClubUpdatedHandler implements IEventHandler<ClubUpdatedEvent> {
-  private readonly logger = new Logger(ClubUpdatedHandler.name);
+  constructor(private redis: RedisService) {}
 
-  handle(event: ClubUpdatedEvent) {
-    this.logger.log(`Club ${event.clubId} updated`);
+  async handle(event: ClubUpdatedEvent) {
+    if (event.fields.includes('openhours')) {
+      await this.redis.delByPattern(`slots:${event.clubId}:*`);
+    }
   }
 }

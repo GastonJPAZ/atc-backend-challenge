@@ -1,4 +1,4 @@
-import * as moment from 'moment';
+import moment from 'moment';
 
 import { AlquilaTuCanchaClient } from '../../domain/ports/aquila-tu-cancha.client';
 import { GetAvailabilityQuery } from '../commands/get-availaiblity.query';
@@ -18,10 +18,10 @@ describe('GetAvailabilityHandler', () => {
 
   it('returns the availability', async () => {
     client.clubs = {
-      '123': [{ id: 1 }],
+      '123': [{ id: 1, name: 'Club Test' }],
     };
     client.courts = {
-      '1': [{ id: 1 }],
+      '1': [{ id: 1, name: 'Cancha 1' }],
     };
     client.slots = {
       '1_1_2022-12-05': [],
@@ -33,7 +33,13 @@ describe('GetAvailabilityHandler', () => {
       new GetAvailabilityQuery(placeId, date),
     );
 
-    expect(response).toEqual([{ id: 1, courts: [{ id: 1, available: [] }] }]);
+    expect(response).toEqual([
+      {
+        id: 1,
+        name: 'Club Test',
+        courts: [{ id: 1, name: 'Cancha 1', available: [] }],
+      },
+    ]);
   });
 });
 

@@ -4,14 +4,18 @@ import { ConfigModule } from '@nestjs/config';
 import { CqrsModule } from '@nestjs/cqrs';
 
 import { ClubUpdatedHandler } from './domain/handlers/club-updated.handler';
+import { CourtUpdatedHandler } from './domain/handlers/court-updated.handler';
 import { GetAvailabilityHandler } from './domain/handlers/get-availability.handler';
+import { SlotBookedHandler } from './domain/handlers/slot-booked.handler';
+import { SlotCancelledHandler } from './domain/handlers/slot-cancelled.handler';
 import { ALQUILA_TU_CANCHA_CLIENT } from './domain/ports/aquila-tu-cancha.client';
+import { RedisModule } from './infrastructure/cache';
 import { HTTPAlquilaTuCanchaClient } from './infrastructure/clients/http-alquila-tu-cancha.client';
 import { EventsController } from './infrastructure/controllers/events.controller';
 import { SearchController } from './infrastructure/controllers/search.controller';
 
 @Module({
-  imports: [HttpModule, CqrsModule, ConfigModule.forRoot()],
+  imports: [HttpModule, CqrsModule, ConfigModule.forRoot(), RedisModule],
   controllers: [SearchController, EventsController],
   providers: [
     {
@@ -20,6 +24,9 @@ import { SearchController } from './infrastructure/controllers/search.controller
     },
     GetAvailabilityHandler,
     ClubUpdatedHandler,
+    CourtUpdatedHandler,
+    SlotBookedHandler,
+    SlotCancelledHandler,
   ],
 })
 export class AppModule {}

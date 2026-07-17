@@ -1,4 +1,6 @@
 export interface Court {
   id: number;
-  // TODO: fill
+  name: string;
+  attributes?: Record<string, unknown>;
+  sports?: Record<string, unknown>[];
 }
