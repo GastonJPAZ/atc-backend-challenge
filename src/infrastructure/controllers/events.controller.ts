@@ -1,4 +1,4 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, Post, UseInterceptors } from '@nestjs/common';
 import { EventBus } from '@nestjs/cqrs';
 import { UseZodGuard } from 'nestjs-zod';
 import { z } from 'nestjs-zod/z';
@@ -7,6 +7,7 @@ import { ClubUpdatedEvent } from '../../domain/events/club-updated.event';
 import { CourtUpdatedEvent } from '../../domain/events/court-updated.event';
 import { SlotBookedEvent } from '../../domain/events/slot-booked.event';
 import { SlotAvailableEvent } from '../../domain/events/slot-cancelled.event';
+import { EventsMetricsInterceptor } from '../metrics/events-metrics.interceptor';
 
 const SlotSchema = z.object({
   price: z.number(),
@@ -42,6 +43,7 @@ export const ExternalEventSchema = z.union([
 export type ExternalEventDTO = z.infer<typeof ExternalEventSchema>;
 
 @Controller('events')
+@UseInterceptors(EventsMetricsInterceptor)
 export class EventsController {
   constructor(private eventBus: EventBus) {}
 

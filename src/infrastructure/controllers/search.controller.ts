@@ -9,13 +9,26 @@ import {
   GetAvailabilityQuery,
 } from '../../domain/commands/get-availaiblity.query';
 
-const GetAvailabilitySchema = z.object({
+export const GetAvailabilitySchema = z.object({
   placeId: z.string(),
   date: z
     .string()
-    .regex(/\d{4}-\d{2}-\d{2}/)
-    .refine((date) => moment(date).isValid())
-    .transform((date) => moment(date).toDate()),
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine((date) => moment(date, 'YYYY-MM-DD', true).isValid())
+    .refine(
+      (date) => {
+        const requestedDate = moment(date, 'YYYY-MM-DD', true).startOf('day');
+        const today = moment().startOf('day');
+        return requestedDate.isBetween(
+          today,
+          today.clone().add(6, 'days'),
+          'day',
+          '[]',
+        );
+      },
+      { message: 'date must be within the next 7 days' },
+    )
+    .transform((date) => moment(date, 'YYYY-MM-DD', true).toDate()),
 });
 
 class GetAvailabilityDTO extends createZodDto(GetAvailabilitySchema) {}

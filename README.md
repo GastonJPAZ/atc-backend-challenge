@@ -74,8 +74,9 @@ Los puntos de entrada y salida de la API ya están desarrollados, aunque se espe
 Requests de ejemplo
 
 ```bash
-curl "localhost:3000/search?placeId=ChIJW9fXNZNTtpURV6VYAumGQOw&date=2022-08-25"
-curl "localhost:3000/search?placeId=ChIJW9fXNZNTtpURV6VYAumGQOw&date=2022-08-25"
+DATE=$(date +%F)
+curl "localhost:3000/search?placeId=ChIJW9fXNZNTtpURV6VYAumGQOw&date=$DATE"
+curl "localhost:3000/search?placeId=ChIJW9fXNZNTtpURV6VYAumGQOw&date=$DATE"
 ```
 
 
@@ -109,3 +110,177 @@ Qué vamos a evaluar? La idea es que este desafío se asemeje lo máximo posible
 - No hace falta implementar lógica de disponibilidad al reaccionar a los eventos, siempre se puede consultar la disponibilidad actualizada a la API mock por cancha y fecha 
 - A modo de comprobación hay un endpoint en la API mock (`/test?placeId&date`) que devuelve la disponibilidad como debería ser devuelta por la API principal
 - No se puede usar el endpoint de test de la API mock para resolver el desafío
+
+## Solución implementada
+
+La solución reduce el fan-out hacia la API mock y agrega mecanismos de resiliencia sin mover lógica de negocio a los controllers. El diseño mantiene la inversión de dependencias de la arquitectura hexagonal: los handlers dependen de puertos del dominio y `AppModule` conecta esos puertos con adaptadores concretos.
+
+### Flujo de una búsqueda
+
+```mermaid
+flowchart LR
+    HTTP["GET /search"] --> SC["SearchController"]
+    SC --> QB["QueryBus"]
+    QB --> GH["GetAvailabilityHandler"]
+    GH --> RD["RequestDeduplicator"]
+    RD --> CA["Cache-aside"]
+    CA --> RC["Redis cache"]
+    CA --> CLIENT["AlquilaTuCanchaClient"]
+    CLIENT --> CB["Circuit breaker"]
+    CB --> RL["Rate limiter Redis"]
+    RL --> MOCK["API mock"]
+```
+
+1. `SearchController` valida `placeId` y una fecha comprendida entre hoy y hoy + 6 días.
+2. `GetAvailabilityHandler` agrupa búsquedas concurrentes por `search:{placeId}:{date}`.
+3. Para clubes, canchas y slots aplica cache-aside: consulta Redis y solamente llama al mock en un miss.
+4. Las canchas de todos los clubes se consultan en paralelo; después se consultan en paralelo los slots de todas las canchas.
+5. Toda llamada saliente atraviesa primero el circuit breaker y luego el rate limiter distribuido.
+6. Si el mock falla, el handler busca una copia stale antes de propagar el error.
+
+### Caché Redis
+
+| Recurso | Clave fresh | TTL fresh | Clave stale |
+| --- | --- | ---: | --- |
+| Clubes | `clubs:{placeId}` | 3600 s | `clubs:{placeId}:stale` |
+| Canchas | `courts:{clubId}` | 1800 s | `courts:{clubId}:stale` |
+| Slots | `slots:{clubId}:{courtId}:{date}` | 300 s | `slots:{clubId}:{courtId}:{date}:stale` |
+
+- Los TTL fresh reciben un jitter aleatorio de ±10% para evitar expiraciones masivas simultáneas.
+- Las copias stale se conservan durante 7 días.
+- Invalidar por eventos elimina solamente la copia fresh; nunca elimina stale.
+- `club-place:{clubId}` mantiene el índice inverso necesario para refrescar la zona de un club.
+- `club-courts:{clubId}` mantiene las canchas conocidas para invalidaciones por `openhours`.
+
+### Protecciones de tráfico y fallos
+
+#### Rate limiter
+
+El adaptador Redis combina un token bucket de 55 requests por minuto con una guarda de ventana móvil de 55 requests. Ambos controles se ejecutan en un único script Lua:
+
+- El estado es compartido por todas las instancias de la API.
+- La operación de consultar y consumir cuota es atómica.
+- Se usa `TIME` de Redis para evitar diferencias de reloj entre instancias.
+- Si no hay cuota, la llamada espera el tiempo calculado y vuelve a intentar.
+- El margen de 5 requests evita alcanzar el límite real de 60 rpm del mock.
+
+#### Circuit breaker
+
+- `CLOSED`: las llamadas pasan normalmente.
+- `OPEN`: después de 5 fallos consecutivos, las llamadas se rechazan sin consumir cuota.
+- `HALF_OPEN`: después de 30 segundos se permite una única llamada de prueba.
+- Si la prueba funciona, vuelve a `CLOSED`; si falla, vuelve a `OPEN`.
+- Un 404 de slots se interpreta como disponibilidad vacía y cuenta como respuesta exitosa.
+
+#### Request coalescing
+
+El adaptador en memoria conserva un `Map<string, Promise>` con las búsquedas en vuelo. Si varias requests usan el mismo `placeId` y fecha, todas esperan la primera Promise en lugar de multiplicar el fan-out. La entrada se elimina tanto al resolver como al rechazar.
+
+La deduplicación es por instancia deliberadamente. Redis ya coordina el caché y el rate limit; una evolución multi-instancia podría agregar single-flight distribuido si el patrón de tráfico lo justificara.
+
+### Actualización por eventos
+
+El payload externo se valida y traduce a eventos internos. Los handlers contienen la lógica de actualización:
+
+| Evento externo | Evento interno | Acción |
+| --- | --- | --- |
+| `booking_created` | `SlotBookedEvent` | Invalida slots de la cancha/fecha e intenta refrescarlos |
+| `booking_cancelled` | `SlotAvailableEvent` | Invalida slots de la cancha/fecha e intenta refrescarlos |
+| `court_updated` | `CourtUpdatedEvent` | Invalida las canchas del club e intenta refrescarlas |
+| `club_updated` | `ClubUpdatedEvent` | Refresca los clubes de la zona; si cambia `openhours`, invalida slots de todas las canchas durante 7 días |
+
+Aunque el README original menciona `open_hours`, el campo emitido por el mock y validado por la aplicación es `openhours`.
+
+Todos los refreshes de eventos usan el mismo cliente protegido por circuit breaker y rate limiter. Si un refresh falla, la copia stale permanece disponible.
+
+### Puertos y adaptadores
+
+Puertos del dominio:
+
+- `AlquilaTuCanchaClient`
+- `AvailabilityCache`
+- `RateLimiter`
+- `CircuitBreaker`
+- `RequestDeduplicator`
+
+Adaptadores de infraestructura:
+
+- `HTTPAlquilaTuCanchaClient`
+- `RedisAvailabilityCache`
+- `RedisRateLimiter`
+- `InMemoryCircuitBreaker`
+- `InMemoryRequestDeduplicator`
+
+El wiring entre tokens y clases concretas se realiza exclusivamente en `AppModule`.
+
+### Observabilidad
+
+- `GET /metrics`: contadores de caché, rate limit, circuit breaker y deduplicación.
+- `GET /metrics/log`: últimos 50 eventos operativos.
+- `GET /dashboard`: dashboard HTML sin dependencias externas, actualizado cada 5 segundos.
+
+Las métricas y el estado del circuit breaker son locales a cada instancia. Esta decisión evita agregar persistencia para datos operativos efímeros; en producción podrían exportarse a Prometheus/OpenTelemetry.
+
+### Ejecución
+
+Levantar API, mock y Redis desde cero:
+
+```bash
+docker compose up --build
+```
+
+En PowerShell, realizar una búsqueda con una fecha válida:
+
+```powershell
+$date = (Get-Date).ToString('yyyy-MM-dd')
+Invoke-RestMethod -Uri "http://localhost:3000/search?placeId=ChIJW9fXNZNTtpURV6VYAumGQOw&date=$date"
+```
+
+Dashboard:
+
+```text
+http://localhost:3000/dashboard
+```
+
+Vaciar Redis para repetir una prueba con caché frío:
+
+```bash
+docker compose exec redis redis-cli FLUSHDB
+```
+
+Ejecutar verificaciones:
+
+```bash
+yarn test --runInBand
+yarn test:e2e --runInBand
+yarn build
+```
+
+Detener el proyecto:
+
+```bash
+docker compose down
+```
+
+### Resultados medidos
+
+Los valores dependen del hardware y de la latencia aleatoria del mock, pero estas fueron las mediciones realizadas durante el desarrollo:
+
+| Escenario | Antes | Después |
+| --- | ---: | ---: |
+| Zona chica, caché frío | ~9 s secuencial | 2.8 s paralelo |
+| Zona chica, caché caliente | ~9 s | 0.028 s |
+| Zona grande, caché frío | timeout superior a 60 s | 4.4 s paralelo |
+| Zona grande, caché caliente | timeout superior a 60 s | 0.036 s |
+| 10 búsquedas idénticas simultáneas | 10 ejecuciones completas | 1 ejecución compartida |
+
+### Decisiones y trade-offs
+
+- Redis se eligió porque el caché y la cuota deben compartirse entre instancias; un caché puramente local duplicaría llamadas y tendría datos inconsistentes.
+- Stale-if-error favorece disponibilidad sobre frescura, como pide el challenge.
+- La paralelización reduce latencia, mientras el rate limiter controla la presión total sobre el mock.
+- El circuit breaker está en memoria porque su estado se reconstruye rápidamente y no necesita consistencia global estricta.
+- El coalescing está en memoria porque resuelve el burst dentro de cada instancia con bajo costo.
+- El dashboard y las métricas se incluyeron para hacer observables los mecanismos de resiliencia; no participan de la lógica de disponibilidad.
+
+Como mejoras futuras se podrían agregar métricas exportables, healthchecks de Redis, tests de integración del script Lua y coalescing distribuido para despliegues con muchas réplicas.
