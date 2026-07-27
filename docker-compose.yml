@@ -1,4 +1,3 @@
-version: '3.7'
 services:
   api:
     image: atc-challenge:dev
@@ -13,6 +12,11 @@ services:
       - 3000:3000
     environment:
       ATC_BASE_URL: http://mock:4000
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      - redis
+  redis:
+    image: redis:7-alpine
   mock:
     image: atc-challenge:dev
     command: node /usr/src/app/mock/server.js
