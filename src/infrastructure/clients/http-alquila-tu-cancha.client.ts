@@ -29,7 +29,11 @@ export class HTTPAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
       .get(`/clubs/${clubId}/courts`, {
         baseURL: this.base_url,
       })
-      .then((res) => res.data);
+      .then((res) => res.data)
+      .catch((err) => {
+        if (err.response?.status === 404) return [];
+        throw err;
+      });
   }
 
   getAvailableSlots(
@@ -42,6 +46,10 @@ export class HTTPAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
         baseURL: this.base_url,
         params: { date: moment(date).format('YYYY-MM-DD') },
       })
-      .then((res) => res.data);
+      .then((res) => res.data)
+      .catch((err) => {
+        if (err.response?.status === 404) return [];
+        throw err;
+      });
   }
 }
