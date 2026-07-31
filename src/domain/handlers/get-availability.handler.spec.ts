@@ -94,12 +94,32 @@ describe('GetAvailabilityHandler', () => {
     expect(r1).toEqual(r2);
     expect(client.getClubsCalls).toBe(1);
   });
+
+  it('passes the expected TTLs to the cache', async () => {
+    client.clubs = { 'place-1': [{ id: 1 }] };
+    client.courts = { '1': [{ id: 10 }] };
+    client.slots = { '1_10_2022-12-05': [] };
+
+    await handler.execute(
+      new GetAvailabilityQuery('place-1', moment('2022-12-05').toDate()),
+    );
+
+    expect(cache.setCalls).toEqual(
+      expect.arrayContaining([
+        { key: 'clubs:place-1', freshForSeconds: 86400 },
+        { key: 'courts:1', freshForSeconds: 86400 },
+        { key: 'slots:1:10:2022-12-05', freshForSeconds: 60 },
+        { key: 'club:1:placeId', freshForSeconds: 604800 },
+      ]),
+    );
+  });
 });
 
 // --- Fakes ---
 
 class FakeCachePort implements CachePort {
   store = new Map<string, string>();
+  setCalls: Array<{ key: string; freshForSeconds: number }> = [];
 
   setEntry<T>(key: string, value: T, fresh: boolean) {
     const freshUntil = fresh ? Date.now() + 3600000 : 0;
@@ -113,7 +133,8 @@ class FakeCachePort implements CachePort {
     return { value: parsed.value as T, fresh: Date.now() < parsed.freshUntil };
   }
 
-  async set<T>(key: string, value: T, _freshForSeconds: number): Promise<void> {
+  async set<T>(key: string, value: T, freshForSeconds: number): Promise<void> {
+    this.setCalls.push({ key, freshForSeconds });
     this.setEntry(key, value, true);
   }
 
