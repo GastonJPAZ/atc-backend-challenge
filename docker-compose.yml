@@ -1,6 +1,6 @@
 services:
   api:
-    image: atc-challenge:dev
+    image: atc-challenge-api:dev
     build:
       dockerfile: Dockerfile
       context: .
@@ -22,7 +22,7 @@ services:
     depends_on:
       - redis
   mock:
-    image: atc-challenge:dev
+    image: atc-challenge-mock:dev
     build:
       dockerfile: Dockerfile
       context: .
