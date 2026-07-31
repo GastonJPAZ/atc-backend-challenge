@@ -13,8 +13,8 @@ const GetAvailabilitySchema = z.object({
   placeId: z.string(),
   date: z
     .string()
-    .regex(/\d{4}-\d{2}-\d{2}/)
-    .refine((date) => moment(date).isValid())
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine((date) => moment(date, 'YYYY-MM-DD', true).isValid())
     .transform((date) => moment(date).toDate()),
 });
 

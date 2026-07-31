@@ -12,7 +12,7 @@ describe('AppController (e2e)', () => {
   let app: INestApplication;
   let http: HttpService;
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -23,6 +23,10 @@ describe('AppController (e2e)', () => {
     http = app.get(HttpService);
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
+  });
+
+  afterAll(async () => {
+    await app.close();
   });
 
   it('/search?placeId=ChIJW9fXNZNTtpURV6VYAumGQOw&date=2022-08-19 (GET)', async () => {
@@ -37,5 +41,14 @@ describe('AppController (e2e)', () => {
     );
 
     expect(response.body).toEqual(expected_response.data);
+  });
+
+  it('rejects malformed or impossible dates before calling the provider', async () => {
+    await request(app.getHttpServer())
+      .get('/search?placeId=place&date=2022-02-31')
+      .expect(400);
+    await request(app.getHttpServer())
+      .get('/search?placeId=place&date=2022-08-19-extra')
+      .expect(400);
   });
 });

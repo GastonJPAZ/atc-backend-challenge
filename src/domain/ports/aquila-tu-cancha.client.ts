@@ -3,6 +3,9 @@ import { Court } from '../model/court';
 import { Slot } from '../model/slot';
 
 export const ALQUILA_TU_CANCHA_CLIENT = 'ALQUILA_TU_CANCHA_CLIENT';
+export const UPSTREAM_ALQUILA_TU_CANCHA_CLIENT =
+  'UPSTREAM_ALQUILA_TU_CANCHA_CLIENT';
+
 export interface AlquilaTuCanchaClient {
   getClubs(placeId: string): Promise<Club[]>;
   getCourts(clubId: number): Promise<Court[]>;

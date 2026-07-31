@@ -11,9 +11,9 @@ import { SlotAvailableEvent } from '../../domain/events/slot-cancelled.event';
 const SlotSchema = z.object({
   price: z.number(),
   duration: z.number(),
-  datetime: z.string(),
-  start: z.string(),
-  end: z.string(),
+  datetime: z.string().regex(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/),
+  start: z.string().regex(/^\d{2}:\d{2}$/),
+  end: z.string().regex(/^\d{2}:\d{2}$/),
   _priority: z.number(),
 });
 

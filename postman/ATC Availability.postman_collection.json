@@ -1,0 +1,529 @@
+{
+  "info": {
+    "_postman_id": "4a33ecce-6e6f-4e35-8d0b-5ec51d7d50dd",
+    "name": "ATC Availability Challenge",
+    "description": "Coleccion local para probar la API principal, eventos, mock y comportamiento de cache Redis. Levantar con `docker compose up --build`: API en `localhost:3000`, mock en `localhost:4000`, Redis en `localhost:6379`.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('response is not 5xx', function () {",
+          "  pm.expect(pm.response.code).to.be.below(500);",
+          "});"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "API principal",
+      "item": [
+        {
+          "name": "01 Search availability - cold/cache warmup",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{apiBaseUrl}}/search?placeId={{placeId}}&date={{date}}",
+              "host": ["{{apiBaseUrl}}"],
+              "path": ["search"],
+              "query": [
+                {
+                  "key": "placeId",
+                  "value": "{{placeId}}"
+                },
+                {
+                  "key": "date",
+                  "value": "{{date}}"
+                }
+              ]
+            },
+            "description": "Primera busqueda. Si Redis esta vacio, la API consulta al mock y persiste claves de clubes, canchas y slots."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', function () { pm.response.to.have.status(200); });",
+                  "pm.test('returns clubs with courts and availability', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(body[0]).to.have.property('courts');",
+                  "  pm.expect(body[0].courts).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "02 Search availability - should hit cache/Redis",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{apiBaseUrl}}/search?placeId={{placeId}}&date={{date}}",
+              "host": ["{{apiBaseUrl}}"],
+              "path": ["search"],
+              "query": [
+                {
+                  "key": "placeId",
+                  "value": "{{placeId}}"
+                },
+                {
+                  "key": "date",
+                  "value": "{{date}}"
+                }
+              ]
+            },
+            "description": "Repetir la misma busqueda. Deberia responder mucho mas rapido por cache local/Redis."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', function () { pm.response.to.have.status(200); });",
+                  "pm.test('cached response is reasonably fast', function () {",
+                  "  pm.expect(pm.response.responseTime).to.be.below(1500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "03 Search secondary place",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{apiBaseUrl}}/search?placeId={{secondaryPlaceId}}&date={{date}}",
+              "host": ["{{apiBaseUrl}}"],
+              "path": ["search"],
+              "query": [
+                {
+                  "key": "placeId",
+                  "value": "{{secondaryPlaceId}}"
+                },
+                {
+                  "key": "date",
+                  "value": "{{date}}"
+                }
+              ]
+            },
+            "description": "Carga otra zona para verificar que las claves Redis quedan separadas por placeId."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', function () { pm.response.to.have.status(200); });",
+                  "pm.test('array response', function () { pm.expect(pm.response.json()).to.be.an('array'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "04 Invalid date - validation 400",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{apiBaseUrl}}/search?placeId={{placeId}}&date=2022-99-99",
+              "host": ["{{apiBaseUrl}}"],
+              "path": ["search"],
+              "query": [
+                {
+                  "key": "placeId",
+                  "value": "{{placeId}}"
+                },
+                {
+                  "key": "date",
+                  "value": "2022-99-99"
+                }
+              ]
+            },
+            "description": "Prueba la validacion estricta YYYY-MM-DD."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 Bad Request', function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Eventos API",
+      "item": [
+        {
+          "name": "05 booking_created - remove slot from cached availability",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"booking_created\",\n  \"clubId\": {{clubId}},\n  \"courtId\": {{courtId}},\n  \"slot\": {\n    \"price\": 4000,\n    \"duration\": 60,\n    \"datetime\": \"{{slotDatetime}}\",\n    \"start\": \"09:00\",\n    \"end\": \"10:00\",\n    \"_priority\": 0\n  }\n}"
+            },
+            "url": {
+              "raw": "{{apiBaseUrl}}/events",
+              "host": ["{{apiBaseUrl}}"],
+              "path": ["events"]
+            },
+            "description": "Simula reserva creada. Si antes corriste Search, la entrada cacheada de slots se parchea y este horario desaparece."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('event accepted', function () { pm.expect([200, 201]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "06 Search after booking_created",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{apiBaseUrl}}/search?placeId={{placeId}}&date={{date}}",
+              "host": ["{{apiBaseUrl}}"],
+              "path": ["search"],
+              "query": [
+                {
+                  "key": "placeId",
+                  "value": "{{placeId}}"
+                },
+                {
+                  "key": "date",
+                  "value": "{{date}}"
+                }
+              ]
+            },
+            "description": "Verifica manualmente que el slot `{{slotDatetime}}` no aparezca en club `{{clubId}}`, court `{{courtId}}`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('slot was removed from cached projection', function () {",
+                  "  const clubs = pm.response.json();",
+                  "  const club = clubs.find(c => c.id === Number(pm.environment.get('clubId')));",
+                  "  const court = club && club.courts.find(c => c.id === Number(pm.environment.get('courtId')));",
+                  "  const found = court && court.available.some(s => s.datetime === pm.environment.get('slotDatetime'));",
+                  "  pm.expect(found).to.not.equal(true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "07 booking_cancelled - restore slot",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"booking_cancelled\",\n  \"clubId\": {{clubId}},\n  \"courtId\": {{courtId}},\n  \"slot\": {\n    \"price\": 4000,\n    \"duration\": 60,\n    \"datetime\": \"{{slotDatetime}}\",\n    \"start\": \"09:00\",\n    \"end\": \"10:00\",\n    \"_priority\": 0\n  }\n}"
+            },
+            "url": {
+              "raw": "{{apiBaseUrl}}/events",
+              "host": ["{{apiBaseUrl}}"],
+              "path": ["events"]
+            },
+            "description": "Simula cancelacion. El slot vuelve a la proyeccion cacheada si estaba cargada."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('event accepted', function () { pm.expect([200, 201]).to.include(pm.response.code); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "08 Search after booking_cancelled",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{apiBaseUrl}}/search?placeId={{placeId}}&date={{date}}",
+              "host": ["{{apiBaseUrl}}"],
+              "path": ["search"],
+              "query": [
+                {
+                  "key": "placeId",
+                  "value": "{{placeId}}"
+                },
+                {
+                  "key": "date",
+                  "value": "{{date}}"
+                }
+              ]
+            },
+            "description": "Verifica que `{{slotDatetime}}` vuelve despues del evento de cancelacion."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('slot was restored', function () {",
+                  "  const clubs = pm.response.json();",
+                  "  const club = clubs.find(c => c.id === Number(pm.environment.get('clubId')));",
+                  "  const court = club && club.courts.find(c => c.id === Number(pm.environment.get('courtId')));",
+                  "  const found = court && court.available.some(s => s.datetime === pm.environment.get('slotDatetime'));",
+                  "  pm.expect(found).to.equal(true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "09 club_updated without openhours",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"club_updated\",\n  \"clubId\": {{clubId}},\n  \"fields\": [\"attributes\", \"logo_url\"]\n}"
+            },
+            "url": {
+              "raw": "{{apiBaseUrl}}/events",
+              "host": ["{{apiBaseUrl}}"],
+              "path": ["events"]
+            },
+            "description": "Invalida datos estaticos de club, pero no slots."
+          }
+        },
+        {
+          "name": "10 club_updated with openhours",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"club_updated\",\n  \"clubId\": {{clubId}},\n  \"fields\": [\"openhours\"]\n}"
+            },
+            "url": {
+              "raw": "{{apiBaseUrl}}/events",
+              "host": ["{{apiBaseUrl}}"],
+              "path": ["events"]
+            },
+            "description": "Invalida club y slots del club porque puede cambiar disponibilidad."
+          }
+        },
+        {
+          "name": "11 court_updated",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"court_updated\",\n  \"clubId\": {{clubId}},\n  \"courtId\": {{courtId}},\n  \"fields\": [\"name\", \"attributes\"]\n}"
+            },
+            "url": {
+              "raw": "{{apiBaseUrl}}/events",
+              "host": ["{{apiBaseUrl}}"],
+              "path": ["events"]
+            },
+            "description": "Invalida la lista de canchas del club."
+          }
+        },
+        {
+          "name": "12 Invalid event payload - validation 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"booking_created\",\n  \"clubId\": {{clubId}},\n  \"courtId\": {{courtId}},\n  \"slot\": {\n    \"price\": 4000,\n    \"duration\": 60,\n    \"datetime\": \"{{date}}T09:00:00Z\",\n    \"start\": \"09:00\",\n    \"end\": \"10:00\",\n    \"_priority\": 0\n  }\n}"
+            },
+            "url": {
+              "raw": "{{apiBaseUrl}}/events",
+              "host": ["{{apiBaseUrl}}"],
+              "path": ["events"]
+            },
+            "description": "El formato datetime de eventos es estricto: `YYYY-MM-DD HH:mm`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 Bad Request', function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Mock y comparacion",
+      "item": [
+        {
+          "name": "13 Mock expected /test",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{mockBaseUrl}}/test?placeId={{placeId}}&date={{date}}",
+              "host": ["{{mockBaseUrl}}"],
+              "path": ["test"],
+              "query": [
+                {
+                  "key": "placeId",
+                  "value": "{{placeId}}"
+                },
+                {
+                  "key": "date",
+                  "value": "{{date}}"
+                }
+              ]
+            },
+            "description": "Endpoint de comprobacion del mock. No lo usa la API principal; sirve para comparar manualmente."
+          }
+        },
+        {
+          "name": "14 Mock clubs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{mockBaseUrl}}/clubs?placeId={{placeId}}",
+              "host": ["{{mockBaseUrl}}"],
+              "path": ["clubs"],
+              "query": [
+                {
+                  "key": "placeId",
+                  "value": "{{placeId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "15 Mock courts by club",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{mockBaseUrl}}/clubs/{{clubId}}/courts",
+              "host": ["{{mockBaseUrl}}"],
+              "path": ["clubs", "{{clubId}}", "courts"]
+            }
+          }
+        },
+        {
+          "name": "16 Mock slots by court/date",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{mockBaseUrl}}/clubs/{{clubId}}/courts/{{courtId}}/slots?date={{date}}",
+              "host": ["{{mockBaseUrl}}"],
+              "path": ["clubs", "{{clubId}}", "courts", "{{courtId}}", "slots"],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "{{date}}"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Redis notas",
+      "item": [
+        {
+          "name": "17 Ver Redis desde terminal",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{apiBaseUrl}}/search?placeId={{placeId}}&date={{date}}",
+              "host": ["{{apiBaseUrl}}"],
+              "path": ["search"],
+              "query": [
+                {
+                  "key": "placeId",
+                  "value": "{{placeId}}"
+                },
+                {
+                  "key": "date",
+                  "value": "{{date}}"
+                }
+              ]
+            },
+            "description": "Postman no habla Redis directo. Despues de ejecutar esta request, inspeccionar claves con: `docker compose exec redis redis-cli keys 'atc:entry:*'`. Para ver una: `docker compose exec redis redis-cli get 'atc:entry:clubs:ChIJW9fXNZNTtpURV6VYAumGQOw'`."
+          }
+        }
+      ]
+    }
+  ],
+  "variable": []
+}
