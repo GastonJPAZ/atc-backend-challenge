@@ -1,16 +1,9 @@
 import { Clock, systemClock } from './clock';
 
-// Agregado por Iván Bazán: reintento con backoff exponencial y jitter.
-//
-// Dos reglas que definen si esto ayuda o empeora las cosas:
-//
-// 1. Sólo se reintenta lo TRANSITORIO. Reintentar un 404 o un 400 es gastar presupuesto del rate
-//    limit en una respuesta que no va a cambiar — y contra este mock, gastar presupuesto de más es
-//    irreversible.
-// 2. El jitter no es opcional. Sin él, N clientes que fallan al mismo tiempo reintentan al mismo
-//    tiempo: el backoff los mantiene sincronizados en oleadas y la saturación se perpetúa. Se usa
-//    "full jitter" (delay aleatorio en [0, tope)) que es el que mejor dispersa según la literatura
-//    de Amazon sobre timeouts y reintentos.
+// Agregado por Iván Bazán: reintento con backoff exponencial y FULL JITTER (delay aleatorio en
+// [0, tope)). El jitter no es opcional: sin él, N clientes que fallan a la vez reintentan a la vez y
+// el backoff los mantiene sincronizados en oleadas, perpetuando la saturación. Se sigue la
+// recomendación de la Builders' Library de Amazon sobre timeouts y reintentos.
 export interface RetryOptions {
   maxAttempts: number;
   baseDelayMs: number;
@@ -52,6 +45,5 @@ export async function retry<T>(
     }
   }
 
-  // Inalcanzable: el bucle sale por `return` o por `throw`. Está por exhaustividad del tipo.
   throw ultimoError;
 }

@@ -9,17 +9,14 @@ import { CourtUpdatedHandler } from './court-updated.handler';
 import { SlotBookedHandler } from './slot-booked.handler';
 import { SlotAvailableHandler } from './slot-cancelled.handler';
 
-// Agregado por Iván Bazán: specs de los handlers de eventos (Fase 5). Los handlers son delgados a
-// propósito —toda la mecánica de claves vive en el invalidador— así que estos tests verifican
-// exactamente una cosa: que cada evento traduzca a la INTENCIÓN correcta, y en particular que no
-// invaliden de más. Invalidar de más no rompe la correctitud, pero tira caché válido y obliga a
-// re-consultar al mock, gastando presupuesto de un rate limit de 60/min.
+// Agregado por Iván Bazán: los handlers son delgados a propósito —la mecánica de claves vive en el
+// invalidador— así que estos tests verifican una sola cosa: que cada evento traduzca a la INTENCIÓN
+// correcta y, sobre todo, que no invalide de más. Invalidar de más no rompe la correctitud, pero
+// tira caché válido y gasta presupuesto de un rate limit de 60/min.
 
 const CLUB_ID = 578;
 const COURT_ID = 1786;
 
-// La fecha cruda del mock, la que viaja dentro de los eventos booking_*. Se incluye para dejar
-// explícito que los handlers la reciben y NO la usan.
 const slotDelEvento: Slot = {
   price: 4000,
   duration: 60,
@@ -69,8 +66,6 @@ describe('Handlers de invalidación por eventos', () => {
       expect(invalidator.calls).toEqual([['invalidateClubCourts', CLUB_ID]]);
     });
 
-    // Agregado por Iván Bazán: `fields: []` es un caso real — el mock filtra los campos con
-    // `Math.random() > 0.5` (mock/server.js:196), así que llega seguido.
     it('con fields vacío no invalida nada', async () => {
       await new CourtUpdatedHandler(invalidator).handle(
         new CourtUpdatedEvent(CLUB_ID, COURT_ID, []),
@@ -89,8 +84,6 @@ describe('Handlers de invalidación por eventos', () => {
       expect(invalidator.calls).toEqual([['invalidateClubStatic', CLUB_ID]]);
     });
 
-    // Agregado por Iván Bazán: `openhours` cambia el horario de apertura y por lo tanto qué slots
-    // existen, así que es el único campo que arrastra la disponibilidad de todo el club.
     it('con openhours invalida además los slots de todas las canchas', async () => {
       await new ClubUpdatedHandler(invalidator).handle(
         new ClubUpdatedEvent(CLUB_ID, ['attributes', 'openhours']),

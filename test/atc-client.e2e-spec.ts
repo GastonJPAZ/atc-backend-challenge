@@ -10,7 +10,6 @@ jest.setTimeout(30_000);
 
 // Agregado por Iván Bazán: integración del client contra el mock REAL. Los unit tests mockean
 // el 404; esto verifica que el mock efectivamente responde 404 y que el client lo traduce a [].
-// Es la condición de salida de la Fase 1: un 404 del upstream ya no tumba la búsqueda.
 describe('HTTPAlquilaTuCanchaClient (integración contra el mock real)', () => {
   let client: HTTPAlquilaTuCanchaClient;
   let httpService: HttpService;
@@ -42,16 +41,12 @@ describe('HTTPAlquilaTuCanchaClient (integración contra el mock real)', () => {
     ).resolves.toEqual([]);
   });
 
-  // Agregado por Iván Bazán: /clubs con placeId inexistente responde 200 con [] (verificado),
-  // no 404 — de ahí que getClubs no traduzca 404 a vacío.
   it('getClubs devuelve [] con 200 cuando el placeId no existe', async () => {
     await expect(client.getClubs('placeId-inexistente')).resolves.toEqual([]);
   });
 
   it('un timeout imposible produce AtcUpstreamError, no un AxiosError crudo', async () => {
     // Agregado por Iván Bazán: 1ms de timeout fuerza el fallo de forma determinista contra
-    // /clubs, que tarda 3s por diseño (mock/server.js:48). Sólo se sobreescribe el timeout:
-    // el base_url tiene que seguir siendo el real, o el test pasaría por la razón equivocada.
     const impatient = new HTTPAlquilaTuCanchaClient(httpService, {
       get: <T>(key: string, defaultValue: T) =>
         key === 'ATC_HTTP_TIMEOUT_MS' ? (1 as unknown as T) : defaultValue,

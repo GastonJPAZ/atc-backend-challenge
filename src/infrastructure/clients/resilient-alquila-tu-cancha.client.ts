@@ -10,21 +10,12 @@ import { CircuitBreaker } from '../../shared/resilience/circuit-breaker';
 import { retry } from '../../shared/resilience/retry';
 import { TokenBucket } from '../../shared/resilience/token-bucket';
 
-// Agregado por Iván Bazán: token del client HTTP puro, el eslabón más interno de la cadena.
 export const ATC_HTTP_CLIENT = 'ATC_HTTP_CLIENT';
 
-// Agregado por Iván Bazán: aritmética del rate limit, que es lo que fija estos dos números.
-//
-// El mock permite 60 requests por ventana móvil de 60s. Un token bucket con ráfaga B y reposición
-// R por minuto consume, como máximo en cualquier ventana de 60s, `B + R`. Para no pasarse nunca
-// hace falta `B + R ≤ 60`.
-//
-// Se eligió B = 24 porque es exactamente el fan-out de UNA búsqueda en frío (1 clubs + 7 courts +
-// 16 slots): así una búsqueda fría aislada no se ralentiza ni un milisegundo respecto de hoy.
-// Con R = 30 queda `24 + 30 = 54`, seis requests de margen bajo el límite.
-//
-// Ese margen no es paranoia: por el Bug B del mock (`server.js:16-29`) un 429 consume presupuesto
-// de forma PERMANENTE, así que pasarse una vez degrada el upstream hasta que se lo reinicie.
+// Agregado por Iván Bazán: un token bucket con ráfaga B y reposición R consume como máximo `B + R`
+// en cualquier ventana de 60s, así que hace falta `B + R ≤ 60`. B = 24 es exactamente el fan-out de
+// una búsqueda en frío, así que una búsqueda aislada no se ralentiza; con R = 30 quedan 6 requests
+// de margen. El margen importa porque por el Bug B del mock un 429 quema presupuesto para siempre.
 const RAFAGA_POR_DEFECTO = 24;
 const POR_MINUTO_POR_DEFECTO = 30;
 
@@ -32,37 +23,22 @@ const REINTENTOS_POR_DEFECTO = 3;
 const BASE_BACKOFF_MS = 200;
 const TOPE_BACKOFF_MS = 5_000;
 
-// Con el fan-out de 24 requests en paralelo, un umbral de 5 significa que ante un upstream caído
-// las primeras 5 fallan de verdad y las 19 restantes cortan al instante, sin gastar tokens ni
-// ocupar slots de concurrencia esperando timeouts.
 const UMBRAL_FALLOS_POR_DEFECTO = 5;
 
 // Agregado por Iván Bazán: el enfriamiento tiene que ser bastante mayor que el timeout HTTP (8s),
-// y la razón se midió. Cumplido el enfriamiento, el circuito deja pasar UNA sonda — y esa sonda la
-// paga un usuario real, que espera el timeout completo antes de recibir su respuesta stale. Con un
-// enfriamiento de 10s y una sonda de 8s, casi la mitad de las búsquedas cargaba con ese costo.
-// Con 30s la proporción baja a menos de un tercio, y el resto se sirve en milisegundos.
+// porque la sonda que reabre el circuito la paga un usuario real que espera ese timeout completo.
+// Medido: con 10s casi la mitad de las búsquedas cargaba ese costo; con 30s, menos de un tercio.
 const ENFRIAMIENTO_MS_POR_DEFECTO = 30_000;
 
-// Agregado por Iván Bazán: decorator de resiliencia (Fase 4). Se ubica entre el caché y el client
-// HTTP, así que sólo ve el tráfico que el caché no pudo resolver — que es exactamente el tráfico
-// que hay que racionar.
+// Agregado por Iván Bazán: decorator de resiliencia. Vive entre el caché y el HTTP, así que sólo
+// raciona el tráfico que el caché no pudo resolver — que es justo el que hay que racionar.
 //
-// El orden de composición es `retry( breaker( limiter( request ) ) )`, y no es arbitrario: el orden
-// intuitivo `breaker( retry( ... ) )` se probó y se descartó por un defecto medido.
-//
-//   - El limiter va en el centro para que CADA intento pague su token. Al revés, una tormenta de
-//     reintentos esquivaría el límite justo cuando el upstream está peor.
-//
-//   - El breaker va ENTRE el retry y el limiter, no afuera de todo. Con el breaker afuera, su
-//     chequeo ocurre una sola vez por operación: las 24 llamadas de un fan-out lo atraviesan en el
-//     mismo instante, todas con el circuito todavía cerrado, y ninguna se beneficia del corte. Con
-//     el mock caído eso se midió en 48 s para una búsqueda (16 claves × 3 intentos = 48 tokens a
-//     0,5 tokens/s). Con el breaker adentro, el chequeo ocurre por INTENTO: apenas se alcanza el
-//     umbral, el resto corta al instante y sin gastar tokens.
-//
-//   - `CircuitOpenError` no es transitorio (ver `esTransitorio`), así que el retry no lo reintenta:
-//     corta la operación de inmediato y el caché de arriba pasa a servir stale.
+// El orden `retry( breaker( limiter( request ) ) )` no es arbitrario. El limiter va en el centro
+// para que CADA intento pague su token; al revés, una tormenta de reintentos esquivaría el límite
+// justo cuando el upstream está peor. Y el breaker va ADENTRO del retry, no afuera: con el breaker
+// afuera su chequeo ocurre una sola vez por operación, así que las 24 llamadas del fan-out lo
+// atraviesan en el mismo instante con el circuito todavía cerrado. Medido con el mock caído: 48s
+// por búsqueda con el breaker afuera contra 13s con el breaker adentro.
 @Injectable()
 export class ResilientAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
   private readonly logger = new Logger(ResilientAlquilaTuCanchaClient.name);
@@ -99,8 +75,6 @@ export class ResilientAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
     });
 
     this.maxIntentos = numero('ATC_RETRY_MAX_ATTEMPTS', REINTENTOS_POR_DEFECTO);
-    // Configurables para que los tests puedan ponerlos en 0 y verificar el comportamiento del
-    // retry sin esperar tiempo real.
     this.baseBackoffMs = numero('ATC_RETRY_BASE_DELAY_MS', BASE_BACKOFF_MS);
     this.topeBackoffMs = numero('ATC_RETRY_MAX_DELAY_MS', TOPE_BACKOFF_MS);
   }
@@ -146,14 +120,9 @@ export class ResilientAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
   }
 }
 
-// Agregado por Iván Bazán: qué se reintenta y qué no.
-//
-// Se reintenta lo que puede salir distinto: fallos de red y timeouts (sin status), 429 y 5xx.
-// NO se reintenta un 4xx determinista: la respuesta no va a cambiar y cada intento cuesta un token
-// del presupuesto del mock, que por el Bug B no se recupera.
-//
-// Un error que ni siquiera es AtcUpstreamError no se reintenta: si no vino del client HTTP, no hay
-// base para suponer que sea transitorio.
+// Agregado por Iván Bazán: sólo se reintenta lo que puede salir distinto — red, timeouts, 429 y
+// 5xx. Un 4xx determinista no: la respuesta no va a cambiar y cada intento cuesta un token que por
+// el Bug B del mock no se recupera.
 export function esTransitorio(error: unknown): boolean {
   if (!(error instanceof AtcUpstreamError)) {
     return false;

@@ -44,11 +44,10 @@ describe('GetAvailabilityHandler', () => {
   });
 });
 
-// Agregado por Iván Bazán: specs de la Fase 2. El fan-out pasó de secuencial a paralelo con
-// concurrencia acotada, y eso introduce tres riesgos que estos tests fijan: que en realidad no
-// paralelice, que se pase del tope, y que el reensamblado mezcle datos cuando las respuestas
-// llegan desordenadas. El control es por promesas diferidas, no por temporizadores: sin `sleep()`,
-// determinista, y no mide tiempo (medir latencia en un unit test es una fuente de flakiness).
+// Agregado por Iván Bazán: el fan-out pasó de secuencial a paralelo con concurrencia acotada, lo
+// que abre tres riesgos que estos tests fijan: que no paralelice, que se pase del tope, y que el
+// reensamblado mezcle datos cuando las respuestas llegan desordenadas. El control es por promesas
+// diferidas y no por temporizadores: sin `sleep()`, determinista, y sin medir tiempo.
 describe('GetAvailabilityHandler — paralelización del fan-out', () => {
   const PLACE_ID = '123';
   const DATE = moment('2022-12-05').toDate();
@@ -61,7 +60,6 @@ describe('GetAvailabilityHandler — paralelización del fan-out', () => {
     const pending = handler.execute(query());
     await flush();
 
-    // El código secuencial anterior habría llamado sólo al club 1 en este punto.
     expect(client.courtCalls).toEqual([1, 2, 3]);
 
     client.releaseAll();
@@ -79,7 +77,6 @@ describe('GetAvailabilityHandler — paralelización del fan-out', () => {
     client.releaseAll();
     await flush();
 
-    // Las 4 llamadas salen juntas: ni serializadas por club ni por cancha.
     expect(client.slotCalls).toEqual(['1_101', '1_102', '2_201', '2_202']);
 
     client.releaseAll();
@@ -112,8 +109,6 @@ describe('GetAvailabilityHandler — paralelización del fan-out', () => {
 
     const pending = handler.execute(query());
     await flush();
-    // LIFO: el último club pedido responde primero, el orden de resolución queda invertido
-    // respecto del de llegada. Es la condición que rompe un reensamblado hecho con `push`.
     client.releaseAll('lifo');
     await flush();
     client.releaseAll('lifo');
@@ -126,8 +121,6 @@ describe('GetAvailabilityHandler — paralelización del fan-out', () => {
       [201, 202],
       [301, 302],
     ]);
-    // Cada cancha conserva SUS slots: el probe marca cada slot con el id de su cancha, así que
-    // un cruce de índices se ve acá y no en el e2e tres fases más adelante.
     expect(
       result.map((club) =>
         club.courts.map((court) => court.available[0].price),
@@ -156,8 +149,6 @@ describe('GetAvailabilityHandler — paralelización del fan-out', () => {
   });
 });
 
-// Agregado por Iván Bazán: vacía la cola de microtasks. Con esto los tests observan el estado
-// justo después de que el handler despachó todo lo que podía despachar, sin esperar tiempo real.
 const flush = (): Promise<void> =>
   new Promise((resolve) => setImmediate(resolve));
 
@@ -167,8 +158,6 @@ function buildClubs(count: number): Club[] {
   );
 }
 
-// Agregado por Iván Bazán: ids de cancha derivados del club (club 2 ⇒ 201, 202) para que un
-// cruce de datos entre clubes sea visible en la aserción en vez de pasar desapercibido.
 function buildCourts(clubId: number, count: number): Court[] {
   return Array.from({ length: count }, (_, index) =>
     buildCourt({ id: clubId * 100 + index + 1, name: `Cancha ${index + 1}` }),
@@ -186,9 +175,8 @@ function buildCourtsByClub(
   return byClub;
 }
 
-// Agregado por Iván Bazán: fake que registra el orden de las llamadas y mantiene cada una colgada
-// hasta que el test la libera. Eso permite observar cuántas requests hay en vuelo simultáneamente
-// —lo que la Fase 2 tiene que garantizar— sin depender de tiempos reales.
+// Agregado por Iván Bazán: fake que registra el orden de las llamadas y deja cada una colgada
+// hasta que el test la libera, para observar cuántas hay en vuelo sin depender de tiempos reales.
 class ProbeClient implements AlquilaTuCanchaClient {
   readonly courtCalls: number[] = [];
   readonly slotCalls: string[] = [];
@@ -235,8 +223,6 @@ class ProbeClient implements AlquilaTuCanchaClient {
   }
 }
 
-// Agregado por Iván Bazán: el `price` lleva el id de la cancha para poder rastrear a qué cancha
-// pertenece cada slot en el resultado final.
 function buildSlot(courtId: number): Slot {
   return {
     price: courtId,
@@ -248,9 +234,6 @@ function buildSlot(courtId: number): Slot {
   };
 }
 
-// Agregado por Iván Bazán: builders de fixtures — los modelos ya no son `{ id }`, y repetir
-// 14 campos inline en cada test enterraría la aserción. Sin `courts`/`available` a propósito:
-// GET /clubs y GET /clubs/:id/courts los omiten, y es el handler el que los completa.
 function buildClub(overrides: Partial<Club> = {}): Club {
   return {
     id: 1,

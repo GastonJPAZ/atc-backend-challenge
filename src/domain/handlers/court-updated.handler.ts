@@ -7,13 +7,10 @@ import {
   CacheInvalidator,
 } from '../ports/cache-invalidator';
 
-// Agregado por Iván Bazán: `court_updated` sólo puede traer `attributes` o `name`
-// (mock/server.js:196), y ninguno de los dos afecta la disponibilidad. Por eso se invalida la
-// lista de canchas del club y NO sus slots: tirar los slots obligaría a re-consultarlos al mock
-// sin que su contenido haya cambiado, gastando presupuesto del rate limit a cambio de nada.
-//
-// Se invalida `courts:{clubId}` entero y no la cancha puntual porque la granularidad del caché de
-// la Fase 3 es por club: la clave guarda el array completo, no una entrada por cancha.
+// Agregado por Iván Bazán: `court_updated` sólo trae `attributes` o `name`, y ninguno afecta la
+// disponibilidad: se invalida la lista de canchas y NO sus slots, que gastaría presupuesto del rate
+// limit para recuperar lo mismo. Se invalida `courts:{clubId}` entero y no la cancha puntual porque
+// la clave guarda el array completo.
 @EventsHandler(CourtUpdatedEvent)
 export class CourtUpdatedHandler implements IEventHandler<CourtUpdatedEvent> {
   constructor(
@@ -22,9 +19,8 @@ export class CourtUpdatedHandler implements IEventHandler<CourtUpdatedEvent> {
   ) {}
 
   async handle(event: CourtUpdatedEvent): Promise<void> {
-    // Agregado por Iván Bazán: `fields` vacío es un caso REAL, no defensivo. El mock filtra con
-    // `Math.random() > 0.5` (mock/server.js:196), así que `[]` llega seguido y significa
-    // literalmente "no cambió ningún campo". Invalidar ahí tiraría caché válido.
+    // `fields` vacío es un caso REAL, no defensivo: el mock filtra con `Math.random() > 0.5`, así
+    // que `[]` llega seguido y significa "no cambió nada". Invalidar ahí tiraría caché válido.
     if (event.fields.length === 0) {
       return;
     }

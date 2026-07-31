@@ -1,8 +1,7 @@
 import { createLimiter } from './limiter';
 
-// Agregado por Iván Bazán: specs del semáforo. Todo el control es por promesas diferidas y no por
-// temporizadores: no hay `sleep()` ni relojes falsos, así que los tests son deterministas y no
-// tienen carrera con el scheduler. `flush()` vacía la cola de microtasks pendiente.
+// Agregado por Iván Bazán: control por promesas diferidas y no por temporizadores — sin `sleep()`
+// ni relojes falsos, sin carreras con el scheduler.
 const flush = (): Promise<void> =>
   new Promise((resolve) => setImmediate(resolve));
 
@@ -105,7 +104,6 @@ describe('createLimiter', () => {
       limit(() => Promise.reject(new Error('boom'))),
     ).rejects.toThrow('boom');
 
-    // Con el permiso filtrado esta llamada nunca resolvería y el test moriría por timeout.
     await expect(limit(() => Promise.resolve('ok'))).resolves.toBe('ok');
   });
 

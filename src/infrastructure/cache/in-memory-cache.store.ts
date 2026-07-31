@@ -1,13 +1,8 @@
 import { CacheStore } from '../../domain/ports/cache.store';
 
-// Agregado por Iván Bazán: implementación en memoria del puerto de caché, para los unit tests del
-// decorator (Fase 3) y de los handlers de invalidación (Fase 5). Evita que un test de lógica de
-// caché necesite un Redis levantado: los tests de comportamiento corren en milisegundos y quedan
-// para Redis sólo los de integración, que verifican el adaptador.
-//
-// El reloj es inyectable a propósito. Probar expiración de TTL con `sleep()` haría los tests
-// lentos y con carreras contra el scheduler; con un reloj falso, "pasaron 61 segundos" es una
-// asignación y el test es determinista.
+// Agregado por Iván Bazán: implementación en memoria del puerto de caché. Evita que un test de
+// lógica de caché necesite un Redis levantado: los de comportamiento corren en milisegundos y para
+// Redis quedan sólo los de integración, que verifican el adaptador.
 
 interface Entry {
   value: string;
@@ -34,9 +29,8 @@ export class InMemoryCacheStore implements CacheStore {
       this.entries.delete(key);
       return null;
     }
-    // Se serializa igual que en Redis para que el store en memoria no sea más permisivo que el
-    // real: si un valor no sobrevive un round-trip por JSON (por ejemplo un `Date`), tiene que
-    // fallar acá y no recién en integración.
+    // Serializa igual que Redis para no ser más permisivo que el real: si un valor no sobrevive el
+    // round-trip por JSON (un `Date`, por ejemplo), tiene que fallar acá y no en integración.
     return JSON.parse(entry.value) as T;
   }
 
@@ -60,9 +54,7 @@ export class InMemoryCacheStore implements CacheStore {
     ttlSeconds: number,
   ): Promise<void> {
     const existing = this.sets.get(key);
-    // El chequeo va inline y no vía una variable booleana: TypeScript no propaga el estrechamiento
-    // de `existing` a través de un booleano intermedio, y `existing.members` quedaría posiblemente
-    // undefined.
+    // Inline y no vía booleano intermedio: TypeScript no propaga el estrechamiento a través de él.
     const members =
       existing && existing.expiresAtMs > this.now()
         ? existing.members
@@ -87,8 +79,7 @@ export class InMemoryCacheStore implements CacheStore {
     return Array.from(entry.members);
   }
 
-  // Agregado por Iván Bazán: sólo para aserciones de test — permite verificar qué claves
-  // quedaron vivas sin exponer la estructura interna.
+  // Sólo para aserciones de test: qué claves quedaron vivas, sin exponer la estructura interna.
   keys(): string[] {
     const now = this.now();
     const live = (expiresAtMs: number) => expiresAtMs > now;

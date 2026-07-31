@@ -47,7 +47,6 @@ describe('retry', () => {
       retry(tarea, { ...opcionesBase, clock: reloj }),
     ).rejects.toThrow('503');
 
-    // base 100 ⇒ 100, 200, 400 (el cuarto intento no espera: ya no hay más)
     expect(reloj.dormidas).toEqual([100, 200, 400]);
   });
 
@@ -67,9 +66,8 @@ describe('retry', () => {
     expect(reloj.dormidas).toEqual([100, 200, 300, 300, 300]);
   });
 
-  // Agregado por Iván Bazán: sin jitter, N clientes que fallan juntos reintentan juntos y el
-  // backoff los mantiene sincronizados en oleadas. Se verifica que la espera efectiva salga de
-  // `random`, no del tope pelado.
+  // Agregado por Iván Bazán: verifica que la espera efectiva salga de `random` y no del tope
+  // pelado. Sin jitter, N clientes que fallan juntos reintentan juntos, en oleadas.
   it('aplica jitter sobre el tope, no espera el tope pelado', async () => {
     const reloj = crearRelojFalso();
     const tarea = jest.fn().mockRejectedValue(new Error('503'));
@@ -83,12 +81,9 @@ describe('retry', () => {
       }),
     ).rejects.toThrow();
 
-    // La mitad de 100 y de 200.
     expect(reloj.dormidas).toEqual([50, 100]);
   });
 
-  // Agregado por Iván Bazán: reintentar un 4xx determinista gasta presupuesto del rate limit en una
-  // respuesta que no va a cambiar — y contra este mock ese gasto es irreversible.
   it('NO reintenta un error permanente: falla al primer intento', async () => {
     const reloj = crearRelojFalso();
     const tarea = jest.fn().mockRejectedValue(new Error('400'));

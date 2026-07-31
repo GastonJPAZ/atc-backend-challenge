@@ -11,12 +11,9 @@ import {
   ResilientAlquilaTuCanchaClient,
 } from './resilient-alquila-tu-cancha.client';
 
-// Agregado por Iván Bazán: specs del decorator de resiliencia. Las primitivas (bucket, retry,
-// breaker) tienen sus propios tests con reloj falso; acá se verifica que estén COMPUESTAS bien,
-// que es donde se cometen los errores: el orden entre ellas y qué error dispara qué.
-//
-// El backoff se configura en 0 para no esperar tiempo real: lo que se afirma es la cantidad de
-// intentos y el corte, no la duración.
+// Agregado por Iván Bazán: las primitivas tienen sus propios tests; acá se verifica que estén
+// COMPUESTAS bien, que es donde se cometen los errores: el orden entre ellas y qué error dispara
+// qué. El backoff va en 0 — se afirma la cantidad de intentos y el corte, no la duración.
 
 const upstreamError = (status?: number) =>
   new AtcUpstreamError('op', new Error('falló'), status);
@@ -85,8 +82,6 @@ describe('ResilientAlquilaTuCanchaClient', () => {
       expect(upstream.llamadas).toBe(2);
     });
 
-    // Agregado por Iván Bazán: reintentar un 4xx determinista gasta presupuesto del mock en una
-    // respuesta que no va a cambiar — y por el Bug B ese gasto no se recupera.
     it('NO reintenta un 404: falla al primer intento', async () => {
       upstream.fallarSiempre(upstreamError(404));
 
@@ -125,14 +120,12 @@ describe('ResilientAlquilaTuCanchaClient', () => {
         CircuitOpenError,
       );
 
-      // La cuarta ni siquiera llegó al upstream: no gastó token ni esperó un timeout.
       expect(upstream.llamadas).toBe(llamadasAntes);
     });
 
-    // Agregado por Iván Bazán: el breaker cuenta INTENTOS, no operaciones, porque su chequeo está
-    // adentro del retry. Es deliberado: con el chequeo afuera, las 24 llamadas de un fan-out lo
-    // atraviesan simultáneamente con el circuito cerrado y el corte no sirve de nada. Adentro, el
-    // umbral se alcanza durante la propia ráfaga y el resto corta al instante.
+    // Agregado por Iván Bazán: el breaker cuenta INTENTOS y no operaciones, porque su chequeo va
+    // adentro del retry. Con el chequeo afuera, las 24 llamadas de un fan-out lo atraviesan
+    // simultáneamente con el circuito cerrado y el corte no sirve de nada.
     it('el breaker cuenta intentos, así que corta durante la propia ráfaga', async () => {
       upstream.fallarSiempre(upstreamError(500));
       const client = construir({
@@ -140,15 +133,12 @@ describe('ResilientAlquilaTuCanchaClient', () => {
         ATC_BREAKER_THRESHOLD: 2,
       });
 
-      // Dos intentos fallidos abren el circuito; el tercero del mismo retry ya corta.
       await expect(client.getCourts(1)).rejects.toBeInstanceOf(
         CircuitOpenError,
       );
       expect(upstream.llamadas).toBe(2);
     });
 
-    // Agregado por Iván Bazán: si el circuito abierto se reintentara, cada operación gastaría sus
-    // intentos esperando en vano en vez de cortar y dejar que el caché sirva stale.
     it('un circuito abierto no se reintenta: corta la operación de inmediato', async () => {
       upstream.fallarSiempre(upstreamError(500));
       const client = construir({
@@ -159,7 +149,6 @@ describe('ResilientAlquilaTuCanchaClient', () => {
       await expect(client.getCourts(1)).rejects.toBeInstanceOf(
         CircuitOpenError,
       );
-      // Un solo intento real: el primero abrió el circuito y el retry no insistió.
       expect(upstream.llamadas).toBe(1);
     });
   });

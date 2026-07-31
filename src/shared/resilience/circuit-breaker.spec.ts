@@ -58,8 +58,6 @@ describe('CircuitBreaker', () => {
     expect(breaker.estadoActual).toBe('abierto');
   });
 
-  // Agregado por Iván Bazán: la razón de ser del breaker. Abierto, ni siquiera ejecuta la tarea:
-  // no gasta token del rate limit ni ocupa un slot de concurrencia esperando un timeout.
   it('abierto falla rápido sin ejecutar la tarea', async () => {
     const breaker = new CircuitBreaker({
       failureThreshold: 1,
@@ -91,8 +89,6 @@ describe('CircuitBreaker', () => {
     expect(breaker.estadoActual).toBe('cerrado');
   });
 
-  // Agregado por Iván Bazán: si la sonda falla no hay que esperar a acumular el umbral de nuevo —
-  // ya demostró que el upstream sigue mal. Reabrir de inmediato evita gastar N requests más.
   it('si la sonda falla, reabre de inmediato sin volver a acumular fallos', async () => {
     const reloj = crearRelojFalso();
     const breaker = new CircuitBreaker({

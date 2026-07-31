@@ -10,18 +10,15 @@ import { AppModule } from './../src/app.module';
 
 jest.setTimeout(90_000);
 
-// Agregado por Iván Bazán: integración de la invalidación por eventos (Fase 5) contra Redis y
-// mock reales, atravesando la app entera: POST /events ⇒ EventBus ⇒ handler ⇒ invalidador ⇒ Redis.
-//
-// Los unit tests verifican QUÉ se invalida; esto verifica que el cableado exista de punta a punta.
-// Es la clase de bug que ningún unit test puede atrapar: un handler correcto pero no registrado en
-// `app.module` pasa todos sus tests y no invalida nada en producción.
+// Agregado por Iván Bazán: atraviesa la app entera — POST /events ⇒ EventBus ⇒ handler ⇒
+// invalidador ⇒ Redis. Los unit tests verifican QUÉ se invalida; esto verifica que el cableado
+// exista. Es el único test capaz de detectar un handler correcto pero no registrado en
+// `app.module`: un bug que pasa todos sus unit tests y no invalida nada en producción.
 
 const DATE = '2022-08-19';
 const PLACE_ID = 'ChIJW9fXNZNTtpURV6VYAumGQOw';
 
-// El slot que viaja dentro de un evento real del mock: fechado con el dato crudo (2022-08-20),
-// nunca con la fecha que consulta el usuario. Ver hecho 1 de la sección 5.2.
+// El slot de un evento real del mock: fechado con el dato crudo, nunca con el del usuario.
 const SLOT_CRUDO = {
   price: 4000,
   duration: 60,
@@ -48,9 +45,6 @@ describe('Invalidación por eventos (e2e)', () => {
 
     redis = new Redis(process.env.REDIS_URL ?? 'redis://localhost:6379');
 
-    // Una sola búsqueda para toda la suite: puebla el caché y da un club/cancha reales sobre los
-    // que operar. Se toman del resultado en vez de cablear ids: si el dataset del mock cambia, el
-    // test sigue siendo válido.
     const search = await request(app.getHttpServer())
       .get(`/search?placeId=${PLACE_ID}&date=${DATE}`)
       .expect(200);
@@ -91,11 +85,8 @@ describe('Invalidación por eventos (e2e)', () => {
       slot: SLOT_CRUDO,
     });
 
-    // El EventBus despacha sin que el POST espere al handler, así que se espera por el HECHO
-    // observable (la clave desapareció) y no por un tiempo fijo.
     await esperarHasta(async () => (await redis.exists(slotsKey)) === 0);
 
-    // Los estáticos siguen: una reserva no cambia el nombre ni los atributos de nada.
     expect(await redis.exists(cacheKeys.courts(clubId))).toBe(1);
     expect(await redis.exists(cacheKeys.clubs(PLACE_ID))).toBe(1);
   });
@@ -111,10 +102,8 @@ describe('Invalidación por eventos (e2e)', () => {
         `http://localhost:4000/test?placeId=${PLACE_ID}&date=${DATE}`,
       );
 
-    // Se ignora `booked` por el Bug A del mock, igual que en availability.e2e-spec.
     expect(sinBooked(respuesta.body)).toEqual(sinBooked(oraculo.data));
 
-    // Y la clave volvió a poblarse: el read-through rehizo el trabajo que la invalidación deshizo.
     await expect(
       redis.exists(cacheKeys.slots(clubId, courtId, DATE)),
     ).resolves.toBe(1);
@@ -135,8 +124,6 @@ describe('Invalidación por eventos (e2e)', () => {
 
     await esperarHasta(async () => (await redis.exists(courtsKey)) === 0);
 
-    // `name` y `attributes` no afectan disponibilidad: tirar los slots costaría re-consultarlos
-    // al mock a cambio de nada.
     expect(await redis.exists(slotsKey)).toBe(1);
   });
 
@@ -167,12 +154,10 @@ describe('Invalidación por eventos (e2e)', () => {
       fields: ['openhours'],
     });
 
-    // openhours cambia el horario de apertura y por lo tanto qué slots existen.
     await esperarHasta(async () => (await redis.exists(slotsKey)) === 0);
   });
 
   it('un evento con fields vacío no invalida nada', async () => {
-    // Se repuebla el caché para tener algo que perder.
     await request(app.getHttpServer())
       .get(`/search?placeId=${PLACE_ID}&date=${DATE}`)
       .expect(200);
@@ -185,9 +170,6 @@ describe('Invalidación por eventos (e2e)', () => {
     await emitir({ type: 'club_updated', clubId, fields: [] });
     await emitir({ type: 'court_updated', clubId, courtId, fields: [] });
 
-    // `fields: []` es un caso real (el mock filtra con `Math.random() > 0.5`) y significa que no
-    // cambió nada. No hay evento negativo que esperar, así que se cede el control lo suficiente
-    // como para que una invalidación equivocada ya hubiera ocurrido.
     await new Promise<void>((resolve) => setTimeout(resolve, 250));
 
     expect(await redis.exists(clubsKey)).toBe(1);
@@ -200,8 +182,7 @@ const sinBooked = <T>(value: T): T =>
     JSON.stringify(value, (key, v) => (key === 'booked' ? undefined : v)),
   );
 
-// Agregado por Iván Bazán: espera por un hecho observable, con tope. No es un `sleep`: no fija
-// una duración, sino que sondea hasta que la condición se cumple y falla con un mensaje útil.
+// Agregado por Iván Bazán: NO es un `sleep` — sondea hasta que la condición se cumple, con tope.
 async function esperarHasta(
   condicion: () => Promise<boolean>,
   timeoutMs = 10_000,

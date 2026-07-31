@@ -8,17 +8,11 @@ import { AppModule } from './../src/app.module';
 
 jest.setTimeout(60_000);
 
-// Agregado por Iván Bazán: gate de correctitud propio, inmune al Bug A del mock.
-//
-// El e2e provisto (app.e2e-spec.ts) compara `/search` contra `/test` con igualdad exacta, y se
-// queda intacto como referencia. El problema: `/test` (mock/data/index.js:46-53) hace `{...slot}`
-// sin limpiar la clave `booked`, mientras `/slots` (index.js:100-104) la limpia con
-// `booked: undefined`. Los datos crudos no traen la clave, pero en cuanto un `booking_cancelled`
-// pone `slot.booked = false` el slot sigue pasando el filtro `!slot.booked` y `/test` emite
-// `"booked": false` de forma permanente — algo que `/search` no puede reproducir.
-//
-// Resultado: el e2e provisto sólo pasa contra un mock recién reiniciado. Este spec compara la
-// misma cosa ignorando esa clave, así que sirve de gate sin depender del uptime del mock.
+// Agregado por Iván Bazán: gate de correctitud propio, inmune al Bug A del mock. El e2e provisto
+// compara `/search` contra `/test` con igualdad exacta y se deja intacto como referencia, pero
+// `/test` emite `"booked": false` de forma permanente tras el primer `booking_cancelled` — algo que
+// `/search` no puede reproducir. Este spec compara lo mismo ignorando esa clave, así que sirve de
+// gate sin depender del uptime del mock.
 const stripBooked = <T>(value: T): T =>
   JSON.parse(
     JSON.stringify(value, (key, v) => (key === 'booked' ? undefined : v)),
@@ -29,9 +23,6 @@ const PLACE_ID = 'ChIJW9fXNZNTtpURV6VYAumGQOw';
 
 describe('Disponibilidad (e2e, tolerante al Bug A del mock)', () => {
   let app: INestApplication;
-  // Agregado por Iván Bazán: una sola búsqueda compartida por todos los tests. Cada /search en
-  // frío cuesta 24 de las 60 requests/min del mock, y por el Bug B (server.js:16-29) cada 429
-  // descuenta presupuesto de forma permanente. Repetir la búsqueda por test agotaría el límite.
   let searchBody: any;
   let oracleBody: any;
 
@@ -57,7 +48,6 @@ describe('Disponibilidad (e2e, tolerante al Bug A del mock)', () => {
   });
 
   afterAll(async () => {
-    // Agregado por Iván Bazán: cierra la app para no dejar handles abiertos entre suites
     await app.close();
   });
 
@@ -65,11 +55,9 @@ describe('Disponibilidad (e2e, tolerante al Bug A del mock)', () => {
     expect(stripBooked(searchBody)).toEqual(stripBooked(oracleBody));
   });
 
-  // Agregado por Iván Bazán: criterio de salida de la Fase 3 — la búsqueda caliente se sirve del
-  // caché. Es la única aserción de la suite que mira el reloj, y se banca serlo: la diferencia es
-  // de tres órdenes de magnitud (una búsqueda fría son 24 requests al mock con 3s+1s+0.5s de
-  // latencia cableada; una caliente son lecturas a Redis en memoria). El umbral es 1s contra los
-  // ~5s en frío, o sea 5× de margen, para que no dependa de lo cargada que esté la máquina.
+  // Agregado por Iván Bazán: única aserción de todo el conjunto que mira el reloj, y se lo banca
+  // porque la diferencia es de tres órdenes de magnitud. El umbral de 1s contra los ~5s en frío
+  // deja 5× de margen, para que no dependa de lo cargada que esté la máquina.
   it('la segunda búsqueda se sirve del caché, en una fracción del tiempo y sin deformar el dato', async () => {
     const comienzo = Date.now();
     const respuesta = await request(app.getHttpServer())
@@ -77,7 +65,6 @@ describe('Disponibilidad (e2e, tolerante al Bug A del mock)', () => {
       .expect(200);
     const transcurrido = Date.now() - comienzo;
 
-    // Idéntica a la fría: el round-trip por Redis no altera el contrato.
     expect(respuesta.body).toEqual(searchBody);
     expect(transcurrido).toBeLessThan(1000);
   });
@@ -85,7 +72,6 @@ describe('Disponibilidad (e2e, tolerante al Bug A del mock)', () => {
   it('devuelve los clubes con sus canchas y la forma completa del modelo', () => {
     expect(searchBody.length).toBeGreaterThan(0);
     const [club] = searchBody;
-    // Agregado por Iván Bazán: verifica que los modelos completados de la Fase 1 llegan al borde
     expect(club).toMatchObject({
       id: expect.any(Number),
       name: expect.any(String),

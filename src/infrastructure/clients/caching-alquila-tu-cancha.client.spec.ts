@@ -7,14 +7,9 @@ import { cacheKeys, cacheTtlSeconds } from '../cache/cache-keys';
 import { InMemoryCacheStore } from '../cache/in-memory-cache.store';
 import { CachingAlquilaTuCanchaClient } from './caching-alquila-tu-cancha.client';
 
-// Agregado por Iván Bazán: specs del decorator de caché. Corren contra el store en memoria con
-// reloj falso: sin Redis, sin `sleep()`, deterministas. Los tests de integración (contra Redis
-// real) verifican el ADAPTADOR; estos verifican el COMPORTAMIENTO de caché, que es lo que puede
-// romperse al refactorizar.
-//
-// Las claves esperadas se construyen SIEMPRE con `cacheKeys`, nunca a mano. Escribirlas a mano
-// recrearía el segundo constructor de claves que la sección 5.1 del roadmap existe para evitar:
-// el test pasaría con el mismo error de tipeo que el código y no detectaría nada.
+// Agregado por Iván Bazán: verifican el COMPORTAMIENTO de caché contra el store en memoria con
+// reloj falso — sin Redis, sin `sleep()`, deterministas. Los e2e verifican el adaptador. Las claves
+// esperadas se construyen siempre con `cacheKeys`, nunca a mano.
 
 const PLACE_ID = 'place-1';
 const DATE = new Date('2022-08-19T12:00:00Z');
@@ -35,9 +30,6 @@ describe('CachingAlquilaTuCanchaClient', () => {
     clock = Date.UTC(2022, 7, 19);
     store = new InMemoryCacheStore(() => clock);
     upstream = new FakeUpstream();
-    // Agregado por Iván Bazán: el MISMO reloj para el store y para el decorator. Desde la Fase 4 la
-    // frescura la decide el decorator (viaja dentro del valor) y la retención la decide el store:
-    // si cada uno usara su propio reloj, avanzar el tiempo movería sólo la mitad del sistema.
     client = new CachingAlquilaTuCanchaClient(upstream, store, {
       now: () => clock,
       sleep: async () => undefined,
@@ -56,7 +48,6 @@ describe('CachingAlquilaTuCanchaClient', () => {
 
       expect(result).toEqual([club(1)]);
       expect(upstream.calls.clubs).toBe(1);
-      // Desde la Fase 4 lo guardado es un sobre `{ v, f }`: el valor más hasta cuándo es fresco.
       await expect(store.get(cacheKeys.clubs(PLACE_ID))).resolves.toEqual({
         v: [club(1)],
         f: clock + cacheTtlSeconds.clubs * 1000,
@@ -99,9 +90,6 @@ describe('CachingAlquilaTuCanchaClient', () => {
   });
 
   describe('cacheo de resultados vacíos', () => {
-    // Agregado por Iván Bazán: es el caso que más conviene cachear. Un club sin canchas devuelve
-    // 404, que la Fase 1 traduce a `[]` — pero ese 404 igual costó una request del presupuesto de
-    // 60/min. Sin cachear el vacío se re-pregunta por todo lo que no existe, para siempre.
     it('un [] cacheado es un hit, no un miss', async () => {
       upstream.courts = [];
 
@@ -141,7 +129,6 @@ describe('CachingAlquilaTuCanchaClient', () => {
       upstream.releaseAll();
       const results = await Promise.all(concurrent);
 
-      // Todas reciben el mismo resultado, no sólo la primera.
       results.forEach((result) => expect(result).toEqual([club(1)]));
       expect(upstream.calls.clubs).toBe(1);
     });
@@ -166,8 +153,6 @@ describe('CachingAlquilaTuCanchaClient', () => {
 
       await expect(client.getClubs(PLACE_ID)).rejects.toThrow('upstream caído');
 
-      // Si el mapa de in-flight quedara con la promesa rechazada, esta llamada fallaría también
-      // y la clave quedaría envenenada para siempre.
       upstream.clubs = [club(1)];
       await expect(client.getClubs(PLACE_ID)).resolves.toEqual([club(1)]);
       expect(upstream.calls.clubs).toBe(2);
@@ -230,15 +215,11 @@ describe('CachingAlquilaTuCanchaClient', () => {
       expect(dates.sort()).toEqual(['2022-08-19', '2022-08-21']);
     });
 
-    // Agregado por Iván Bazán: trampa documentada en 5.4 del roadmap. Si el índice de fechas
-    // venciera antes que los slots que indexa, la invalidación perdería de vista fechas que
-    // todavía están cacheadas — el mismo bug que enumerar 8 días, por otra vía.
+    // Agregado por Iván Bazán: si el índice de fechas venciera antes que los slots que indexa, la
+    // invalidación perdería de vista fechas todavía cacheadas.
     it('el índice de fechas sobrevive a la retención de los slots que indexa', async () => {
       await client.getAvailableSlots(CLUB_ID, COURT_ID, DATE);
 
-      // Se avanza más allá de la RETENCIÓN, no de la frescura: desde la Fase 4 un valor vencido se
-      // conserva para servirlo como stale, así que la comparación del invariante de 5.4 pasó a ser
-      // contra la retención.
       advanceSeconds(cacheTtlSeconds.retention + 1);
 
       await expect(
@@ -250,8 +231,8 @@ describe('CachingAlquilaTuCanchaClient', () => {
     });
   });
 
-  // Agregado por Iván Bazán (Fase 4): fallback a stale. Implementa la regla explícita del enunciado
-  // "es preferible devolver resultados desactualizados que no devolver nada".
+  // Agregado por Iván Bazán: fallback a stale — la regla del enunciado "es preferible devolver
+  // resultados desactualizados que no devolver nada".
   describe('fallback a stale cuando el upstream falla', () => {
     it('sirve el valor vencido en vez de propagar el error', async () => {
       upstream.courts = [court(10)];
@@ -276,13 +257,9 @@ describe('CachingAlquilaTuCanchaClient', () => {
       upstream.failNext = true;
 
       await expect(client.getCourts(CLUB_ID)).resolves.toEqual([court(10)]);
-      // Una sola llamada en total: la del miss inicial.
       expect(upstream.calls.courts).toBe(1);
     });
 
-    // Agregado por Iván Bazán: servir stale no debe extender su vida. Si al servirlo se reescribiera
-    // con frescura nueva, un upstream caído dejaría el dato viejo congelado para siempre y la API
-    // nunca volvería a intentar traer datos reales.
     it('servir stale no renueva su frescura: se sigue intentando el upstream', async () => {
       upstream.courts = [court(10)];
       await client.getCourts(CLUB_ID);
@@ -293,7 +270,6 @@ describe('CachingAlquilaTuCanchaClient', () => {
       upstream.failNext = true;
       await client.getCourts(CLUB_ID);
 
-      // Tres llamadas: el miss inicial y un intento por cada lectura stale.
       expect(upstream.calls.courts).toBe(3);
     });
 
@@ -304,7 +280,6 @@ describe('CachingAlquilaTuCanchaClient', () => {
 
       upstream.courts = [court(11)];
       await expect(client.getCourts(CLUB_ID)).resolves.toEqual([court(11)]);
-      // Y ahora está fresco otra vez: no vuelve a pegar.
       await client.getCourts(CLUB_ID);
       expect(upstream.calls.courts).toBe(2);
     });
@@ -328,8 +303,6 @@ describe('CachingAlquilaTuCanchaClient', () => {
   });
 
   describe('resiliencia del caché', () => {
-    // Agregado por Iván Bazán: un caché caído tiene que degradar a "sin caché", nunca a "sin
-    // servicio". Es lo contrario del fallback a stale de la Fase 4, y las dos direcciones importan.
     it('si el caché no lee, sigue contra el upstream', async () => {
       client = new CachingAlquilaTuCanchaClient(upstream, brokenStore());
       upstream.clubs = [club(1)];
@@ -349,8 +322,6 @@ describe('CachingAlquilaTuCanchaClient', () => {
 const flush = (): Promise<void> =>
   new Promise((resolve) => setImmediate(resolve));
 
-// Agregado por Iván Bazán: store que falla en toda operación, para verificar que el decorator
-// degrada en vez de propagar el error.
 function brokenStore(): CacheStore {
   const fail = () => Promise.reject(new Error('redis caído'));
   return {
@@ -362,8 +333,6 @@ function brokenStore(): CacheStore {
   } as unknown as CacheStore;
 }
 
-// Agregado por Iván Bazán: upstream falso que cuenta llamadas y puede quedar en pausa, para
-// observar el single-flight sin depender de tiempos reales.
 class FakeUpstream implements AlquilaTuCanchaClient {
   readonly calls = { clubs: 0, courts: 0, slots: 0 };
   clubs: Club[] = [];

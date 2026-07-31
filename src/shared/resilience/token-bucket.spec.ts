@@ -20,7 +20,6 @@ describe('TokenBucket', () => {
 
   it('cuando se agota, espera lo justo hasta el próximo token', async () => {
     const reloj = crearRelojFalso();
-    // 60/min = 1 token por segundo
     const bucket = new TokenBucket({
       capacity: 1,
       refillPerMinute: 60,
@@ -61,10 +60,8 @@ describe('TokenBucket', () => {
     expect(bucket.disponibles).toBe(5);
   });
 
-  // Agregado por Iván Bazán: el caso que importa de verdad. Un limiter que sólo funciona con
-  // llamadas secuenciales no sirve para nada: la concurrencia es exactamente la condición bajo la
-  // que existe. Sin la cadena de turnos, las 5 leerían el contador antes de que ninguna lo
-  // decremente y saldrían todas juntas.
+  // Agregado por Iván Bazán: el caso que importa. Sin la cadena de turnos, las 5 leerían el
+  // contador antes de que ninguna lo decremente y saldrían todas juntas.
   it('bajo concurrencia no deja pasar más de lo permitido', async () => {
     const reloj = crearRelojFalso();
     const bucket = new TokenBucket({
@@ -75,7 +72,6 @@ describe('TokenBucket', () => {
 
     await Promise.all(Array.from({ length: 5 }, () => bucket.acquire()));
 
-    // 2 salen gratis; las otras 3 esperan un segundo cada una.
     expect(reloj.dormidas).toEqual([1000, 1000, 1000]);
   });
 

@@ -1,8 +1,7 @@
 import { Clock, systemClock } from './clock';
 
-// Agregado por Iván Bazán: error que emite el breaker cuando el circuito está abierto. Es un tipo
-// propio para que quien lo reciba pueda distinguir "no lo intenté" de "lo intenté y falló" — la
-// diferencia importa para decidir si vale la pena servir stale.
+// Agregado por Iván Bazán: tipo propio para que quien lo reciba distinga "no lo intenté" de "lo
+// intenté y falló". La diferencia importa para decidir si vale la pena servir stale.
 export class CircuitOpenError extends Error {
   constructor(readonly reabreEnMs: number) {
     super(
@@ -22,12 +21,9 @@ export interface CircuitBreakerOptions {
 
 export type EstadoCircuito = 'cerrado' | 'abierto' | 'semiabierto';
 
-// Agregado por Iván Bazán: circuit breaker de tres estados.
-//
-// Para qué sirve más allá de "no llamar a algo caído": cuando el upstream no responde, cada llamada
-// ocupa un slot de concurrencia y un token del rate limit hasta agotar su timeout. Con el fan-out
-// de una búsqueda son 24 timeouts en cola. El breaker corta esa sangría y deja los recursos libres
-// para lo que sí puede resolverse desde caché.
+// Agregado por Iván Bazán: circuit breaker de tres estados. Más allá de "no llamar a algo caído":
+// con el upstream sin responder, cada llamada ocupa un slot de concurrencia y un token hasta agotar
+// su timeout, y el fan-out de una búsqueda son 24 timeouts en cola.
 export class CircuitBreaker {
   private estado: EstadoCircuito = 'cerrado';
   private fallosConsecutivos = 0;
@@ -49,8 +45,7 @@ export class CircuitBreaker {
       if (transcurrido < this.options.cooldownMs) {
         throw new CircuitOpenError(this.options.cooldownMs - transcurrido);
       }
-      // Cumplido el enfriamiento se deja pasar UNA sonda. Si el upstream sigue caído, vuelve a
-      // abrirse sin haber gastado más que una request.
+      // Cumplido el enfriamiento pasa UNA sonda; si sigue caído, reabre gastando una sola request.
       this.cambiarA('semiabierto');
     }
 
@@ -72,8 +67,7 @@ export class CircuitBreaker {
   }
 
   private alFallo(): void {
-    // Un fallo en semiabierto reabre de inmediato, sin esperar a acumular el umbral: la sonda ya
-    // demostró que el upstream sigue mal.
+    // En semiabierto reabre de inmediato: la sonda ya demostró que el upstream sigue mal.
     if (this.estado === 'semiabierto') {
       this.abrir();
       return;

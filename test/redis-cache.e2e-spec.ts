@@ -14,16 +14,10 @@ import { CachingAlquilaTuCanchaClient } from '../src/infrastructure/clients/cach
 
 jest.setTimeout(30_000);
 
-// Agregado por Iván Bazán: integración del caché contra REDIS REAL.
-//
-// Los unit tests del decorator corren contra un store en memoria y verifican COMPORTAMIENTO
-// (read-through, single-flight, TTL). Este spec verifica lo que ese doble no puede: que el
-// ADAPTADOR hable bien con Redis — serialización de ida y vuelta, TTL efectivamente aplicado sobre
-// la clave, y semántica de SET para el índice de fechas.
-//
-// No usa el mock: el upstream es un doble que cuenta llamadas. Cuesta CERO requests del
-// presupuesto de 60/min, así que se puede correr junto a los gates de correctitud sin competirles.
-// Las claves usan ids propios (999xxx) para no pisar lo que cachean las otras suites.
+// Agregado por Iván Bazán: verifica lo que el store en memoria no puede — que el ADAPTADOR hable
+// bien con Redis: serialización de ida y vuelta, TTL realmente aplicado sobre la clave y semántica
+// de SET. No usa el mock (el upstream es un doble), así que cuesta cero requests del presupuesto.
+// Las claves llevan ids propios (999xxx) para no pisar lo que cachean las otras suites.
 
 const PLACE_ID = 'redis-cache-e2e-spec';
 const CLUB_ID = 999001;
@@ -46,15 +40,10 @@ describe('Caché sobre Redis real (integración)', () => {
         (process.env.REDIS_URL ?? fallback) as T,
     } as unknown as ConfigService);
 
-    // Agregado por Iván Bazán: es lo que hace Nest por nosotros en la app real. Sin esperar a que
-    // la conexión esté lista, `enableOfflineQueue: false` rechaza cada comando al instante, el
-    // decorator lo trata como miss y el spec mediría un caché que nunca llegó a escribir nada.
     await store.onModuleInit();
   });
 
   beforeEach(async () => {
-    // Se limpian sólo las claves de este spec, no todo Redis: un FLUSHALL borraría el caché que
-    // las otras suites ya construyeron y las obligaría a re-pegarle al mock, gastando presupuesto.
     await redis.del(
       cacheKeys.clubs(PLACE_ID),
       cacheKeys.courts(CLUB_ID),
@@ -83,9 +72,6 @@ describe('Caché sobre Redis real (integración)', () => {
     expect(upstream.calls.courts).toBe(1);
 
     const raw = await redis.get(cacheKeys.courts(CLUB_ID));
-    // Desde la Fase 4 lo almacenado es un sobre `{ v, f }`: el valor más hasta cuándo es fresco.
-    // El TTL de Redis pasó a ser la retención (para poder servir stale), y la frescura viaja
-    // adentro del valor.
     expect(JSON.parse(raw as string)).toEqual({
       v: [{ id: COURT_ID, name: 'Cancha 1' }],
       f: expect.any(Number),
@@ -111,10 +97,8 @@ describe('Caché sobre Redis real (integración)', () => {
     expect(fromCache).toEqual(slots);
   });
 
-  // Agregado por Iván Bazán: la regla "toda clave lleva TTL, sin excepción" sólo se puede
-  // verificar de verdad contra Redis — el TTL es estado del servidor, no del código. Una clave sin
-  // vencimiento sobrevive para siempre a un evento perdido, que es el modo de fallo que la
-  // política de TTL existe para acotar.
+  // Agregado por Iván Bazán: "toda clave lleva TTL" sólo se puede verificar contra Redis, porque el
+  // TTL es estado del servidor y no del código.
   it('TODA clave escrita queda con TTL, incluidos los índices', async () => {
     upstream.clubs = [{ id: CLUB_ID, name: 'Club' } as Club];
     upstream.courts = [{ id: COURT_ID, name: 'Cancha' } as Court];
@@ -133,7 +117,6 @@ describe('Caché sobre Redis real (integración)', () => {
     ];
 
     for (const clave of claves) {
-      // -1 = existe sin TTL, -2 = no existe. Ambos son fallas distintas y ambas importan.
       const ttl = await redis.ttl(clave);
       expect({ clave, ttl }).toEqual({
         clave,
@@ -152,8 +135,6 @@ describe('Caché sobre Redis real (integración)', () => {
     const ttlIndice = await redis.ttl(cacheKeys.slotDates(CLUB_ID, COURT_ID));
 
     expect(ttlIndice).toBeGreaterThan(ttlSlots);
-    // El TTL en Redis es la retención, no la frescura: el valor se conserva vencido para poder
-    // servirlo como stale si el upstream se cae.
     expect(ttlSlots).toBeLessThanOrEqual(cacheTtlSeconds.retention);
     expect(ttlSlots).toBeGreaterThan(cacheTtlSeconds.slots);
   });
@@ -165,7 +146,6 @@ describe('Caché sobre Redis real (integración)', () => {
       COURT_ID,
       new Date('2022-08-21T12:00:00Z'),
     );
-    // Repetir una fecha ya presente no la duplica: es un SET, no una lista.
     await client.getAvailableSlots(CLUB_ID, COURT_ID, DATE);
 
     const fechas = await redis.smembers(cacheKeys.slotDates(CLUB_ID, COURT_ID));
@@ -180,7 +160,6 @@ describe('Caché sobre Redis real (integración)', () => {
     await client.getCourts(CLUB_ID);
 
     expect(upstream.calls.courts).toBe(1);
-    // El vacío se guarda dentro del sobre, igual que cualquier otro valor.
     expect(
       JSON.parse((await redis.get(cacheKeys.courts(CLUB_ID))) as string),
     ).toEqual({ v: [], f: expect.any(Number) });
@@ -193,15 +172,8 @@ describe('Caché sobre Redis real (integración)', () => {
       client.getCourts(CLUB_ID),
     );
 
-    // Agregado por Iván Bazán: contra Redis real la lectura de caché es un round-trip de red, así
-    // que no alcanza con ceder un tick como en el unit test con store en memoria — hay que esperar
-    // a que alguna de las cinco llegue efectivamente al upstream. Se espera por la CONDICIÓN, no
-    // por un tiempo fijo: sigue siendo determinista y no introduce un sleep arbitrario.
     await waitUntil(() => upstream.calls.courts > 0);
 
-    // Se despausa además de liberar: si el single-flight estuviera roto, las otras cuatro llegarían
-    // al upstream DESPUÉS del release y quedarían colgadas para siempre. Así el test falla con una
-    // aserción clara (calls > 1) en vez de morir por timeout, que no dice nada.
     upstream.paused = false;
     upstream.releaseAll();
     await Promise.all(concurrentes);
@@ -210,9 +182,7 @@ describe('Caché sobre Redis real (integración)', () => {
   });
 });
 
-// Agregado por Iván Bazán: espera a que se cumpla una condición cediendo el control, con tope.
-// No es un `sleep`: no fija una duración, espera un hecho observable y falla con un mensaje útil
-// si no ocurre.
+// Agregado por Iván Bazán: NO es un `sleep` — espera un hecho observable con tope, no una duración.
 async function waitUntil(
   condition: () => boolean,
   timeoutMs = 5_000,

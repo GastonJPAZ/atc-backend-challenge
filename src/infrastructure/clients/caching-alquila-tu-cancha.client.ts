@@ -9,39 +9,28 @@ import { toDateKey } from '../../shared/date/date-key';
 import { CLOCK, Clock, systemClock } from '../../shared/resilience/clock';
 import { cacheKeys, cacheTtlSeconds } from '../cache/cache-keys';
 
-// Agregado por Iván Bazán (Fase 4): sobre en el que se guarda todo valor cacheado.
-//   v = el valor;  f = hasta cuándo se considera FRESCO (epoch en ms).
-// Nombres de una letra a propósito: se serializan en cada clave y multiplicarlos por miles de
-// entradas hace que la diferencia se note en memoria de Redis.
+// Agregado por Iván Bazán: sobre de todo valor cacheado. `v` = valor, `f` = hasta cuándo se
+// considera FRESCO (epoch ms). Nombres de una letra porque se serializan en cada clave.
 interface EntradaCacheada<T> {
   v: T;
   f: number;
 }
 
-// Agregado por Iván Bazán: token del client envuelto. El decorator depende del PUERTO y no de
-// `HTTPAlquilaTuCanchaClient`: si dependiera de la clase concreta, la dirección de la dependencia
-// sería decorator → implementación en vez de decorator → contrato, y envolver otra implementación
-// (o testearlo con un doble) obligaría a tocar el decorator. Con un token aparte, `app.module`
-// arma la cadena caché → HTTP sin que ninguna de las dos puntas se entere.
+// Agregado por Iván Bazán: token del client envuelto. El decorator depende del PUERTO y no de la
+// clase concreta; con un token aparte, `app.module` arma la cadena sin que ninguna punta se entere.
 export const ATC_UPSTREAM_CLIENT = 'ATC_UPSTREAM_CLIENT';
 
-// Agregado por Iván Bazán: caché read-through como DECORATOR del puerto (Fase 3).
-//
-// Por qué decorator y no caché adentro del handler: el handler es dominio y no tiene por qué saber
-// que existe un caché. Implementando la misma interfaz, `GetAvailabilityHandler` queda idéntico —
-// ni siquiera se recompila— y la arquitectura hexagonal se mantiene. Como efecto secundario, la
-// paralelización de la Fase 2 y el caché se componen solos: el handler dispara 24 llamadas al
-// puerto y el decorator resuelve desde Redis las que puede.
+// Agregado por Iván Bazán: caché read-through como DECORATOR del puerto. El handler es dominio y no
+// tiene por qué saber que existe un caché: implementando la misma interfaz, `GetAvailabilityHandler`
+// no cambió ni una línea al incorporar Redis y la arquitectura hexagonal se mantiene intacta.
 @Injectable()
 export class CachingAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
   private readonly logger = new Logger(CachingAlquilaTuCanchaClient.name);
 
-  // Agregado por Iván Bazán: single-flight. Mapa de fetches en curso indexados por clave de caché.
-  // Sin esto, N búsquedas concurrentes en frío del mismo placeId disparan N llamadas idénticas al
-  // upstream (estampida de caché): el caché recién sirve DESPUÉS de que la primera termine, y
-  // hasta entonces todas ven miss. Con 24 requests por búsqueda y 60/min de presupuesto, dos
-  // búsquedas simultáneas en frío alcanzan para empezar a comer 429 — y por el Bug B del mock cada
-  // 429 quema presupuesto de forma permanente.
+  // Agregado por Iván Bazán: single-flight. Sin esto, N búsquedas concurrentes en frío del mismo
+  // placeId disparan N fan-outs idénticos (estampida de caché), porque el caché recién sirve
+  // DESPUÉS de que la primera termine. Con 24 requests por búsqueda y 60/min de presupuesto, dos
+  // búsquedas simultáneas ya alcanzan para empezar a comer 429.
   private readonly inFlight = new Map<string, Promise<unknown>>();
 
   constructor(
@@ -49,9 +38,6 @@ export class CachingAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
     private readonly upstream: AlquilaTuCanchaClient,
     @Inject(CACHE_STORE)
     private readonly cache: CacheStore,
-    // CLOCK no se registra en `app.module`: `@Optional()` resuelve `undefined` y cae en el reloj
-    // del sistema. Los tests construyen la clase a mano con un reloj falso para poder vencer la
-    // frescura sin esperar tiempo real.
     @Optional()
     @Inject(CLOCK)
     private readonly clock: Clock = systemClock,
@@ -62,8 +48,6 @@ export class CachingAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
       cacheKeys.clubs(placeId),
       cacheTtlSeconds.clubs,
       () => this.upstream.getClubs(placeId),
-      // Índice inverso: los eventos traen `clubId`, pero los clubes se cachean por `placeId`.
-      // Sin esto, un `club_updated` no tiene forma de saber qué clave `clubs:*` invalidar.
       (clubs) =>
         Promise.all(
           clubs.map((club) =>
@@ -82,9 +66,6 @@ export class CachingAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
       cacheKeys.courts(clubId),
       cacheTtlSeconds.courts,
       () => this.upstream.getCourts(clubId),
-      // Índice de canchas: `club_updated` con `openhours` tiene que invalidar los slots de todas
-      // las canchas del club. Si `courts:{clubId}` ya venció, este índice es la única forma de
-      // enumerarlas — por eso vive más que los datos que indexa.
       (courts) =>
         this.cache.set(
           cacheKeys.courtIds(clubId),
@@ -103,8 +84,8 @@ export class CachingAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
       cacheKeys.slots(clubId, courtId, date),
       cacheTtlSeconds.slots,
       () => this.upstream.getAvailableSlots(clubId, courtId, date),
-      // Índice de fechas: registra qué fechas de esta cancha están REALMENTE en caché. La Fase 5
-      // lo lee para invalidar exactamente esas y no una ventana adivinada de 8 días.
+      // Índice de fechas: qué fechas de esta cancha están REALMENTE en caché. El invalidador lo lee
+      // para borrar exactamente esas y no una ventana adivinada de 8 días.
       () =>
         this.cache.addToSet(
           cacheKeys.slotDates(clubId, courtId),
@@ -114,9 +95,6 @@ export class CachingAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
     );
   }
 
-  // Agregado por Iván Bazán: read-through genérico. Hit ⇒ se devuelve lo cacheado sin tocar el
-  // upstream. Miss ⇒ se busca upstream (deduplicado por single-flight), se guarda y se actualiza
-  // el índice correspondiente.
   private async readThrough<T>(
     key: string,
     freshnessSeconds: number,
@@ -125,10 +103,6 @@ export class CachingAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
   ): Promise<T> {
     const entrada = await this.readCache<EntradaCacheada<T>>(key);
 
-    // Agregado por Iván Bazán: la comparación es contra `null`, no un chequeo de veracidad.
-    // Un `[]` cacheado es un HIT legítimo: "está guardado que este club no tiene canchas" es
-    // información valiosa, y con `if (!cached)` se re-preguntaría al upstream por todo lo que no
-    // existe — justo el caso que más conviene cachear, porque el 404 igual cuesta una request.
     if (entrada !== null && entrada.f > this.clock.now()) {
       return entrada.v;
     }
@@ -139,15 +113,10 @@ export class CachingAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
         await this.writeCache(key, fresh, freshnessSeconds, updateIndex);
         return fresh;
       } catch (error) {
-        // Agregado por Iván Bazán (Fase 4): FALLBACK A STALE. Implementa literalmente la regla del
-        // enunciado "es preferible devolver resultados desactualizados que no devolver nada".
-        //
-        // Se llega acá con un valor vencido en mano y el upstream sin responder. Devolverlo es
-        // estrictamente mejor que un 500: el usuario ve disponibilidad de hace un rato en vez de un
-        // error. El valor sigue en Redis porque la retención (24h) es mucho mayor que la frescura.
-        //
-        // Sólo se propaga el error cuando NO hay absolutamente nada guardado — ahí no hay
-        // alternativa que inventar.
+        // Agregado por Iván Bazán: FALLBACK A STALE — implementa la regla del enunciado "es
+        // preferible devolver resultados desactualizados que no devolver nada". El valor vencido
+        // sigue en Redis porque la retención (24h) es mucho mayor que la frescura. Sólo se propaga
+        // el error cuando no hay absolutamente nada guardado.
         if (entrada !== null) {
           this.logger.warn(
             `${key}: el upstream falló (${messageOf(
@@ -166,16 +135,11 @@ export class CachingAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
     if (existing) {
       return existing;
     }
-    // El `finally` limpia el mapa pase lo que pase: si un fetch falla y la entrada quedara, la
-    // clave quedaría envenenada con una promesa rechazada y toda búsqueda futura fallaría.
     const running = task().finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, running);
     return running;
   }
 
-  // Agregado por Iván Bazán: un fallo del caché degrada a "sin caché", nunca a "sin servicio".
-  // Redis caído se trata como miss y la búsqueda sigue contra el upstream. La Fase 4 agrega el
-  // camino inverso (upstream caído ⇒ servir stale desde caché).
   private async readCache<T>(key: string): Promise<T | null> {
     try {
       return await this.cache.get<T>(key);
@@ -192,10 +156,9 @@ export class CachingAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
     updateIndex: (value: T) => Promise<void>,
   ): Promise<void> {
     try {
-      // Agregado por Iván Bazán: la frescura viaja DENTRO del valor y la clave se guarda con la
-      // retención larga. Así el TTL de Redis deja de significar "hasta cuándo sirve" y pasa a
-      // significar "hasta cuándo se conserva por las dudas", que son dos cosas distintas y es
-      // justo lo que habilita el fallback a stale sin tocar el contrato de CacheStore.
+      // La frescura viaja DENTRO del valor y la clave se guarda con la retención larga: así el TTL
+      // de Redis pasa de significar "hasta cuándo sirve" a "hasta cuándo se conserva por las
+      // dudas". Es lo que habilita el fallback a stale sin tocar el contrato de CacheStore.
       const entrada: EntradaCacheada<T> = {
         v: value,
         f: this.clock.now() + freshnessSeconds * 1000,
@@ -203,8 +166,6 @@ export class CachingAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
       await this.cache.set(key, entrada, cacheTtlSeconds.retention);
       await updateIndex(value);
     } catch (error) {
-      // No se relanza: no poder guardar en caché no es motivo para fallar una búsqueda que ya
-      // tiene la respuesta del upstream en la mano.
       this.logger.warn(
         `No se pudo guardar ${key} en el caché: ${messageOf(error)}`,
       );

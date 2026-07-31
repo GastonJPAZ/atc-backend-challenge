@@ -10,15 +10,14 @@ import { Slot } from '../../domain/model/slot';
 import { AlquilaTuCanchaClient } from '../../domain/ports/aquila-tu-cancha.client';
 import { toDateKey } from '../../shared/date/date-key';
 
-// Agregado por Iván Bazán: 8s de timeout por request. /clubs tarda 3s de forma determinista
-// (mock/server.js:48), así que un presupuesto de 4s convertiría lentitud normal en errores —
-// justo lo contrario del objetivo de esta fase. 8s ≈ 2.6× el endpoint más lento conocido.
+// Agregado por Iván Bazán: el original no tenía timeout, así que un mock que no responde dejaba la
+// conexión colgada indefinidamente. 8s ≈ 2.6× el endpoint más lento conocido (/clubs tarda 3s de
+// forma determinista): menos convertiría lentitud normal en errores.
 const DEFAULT_TIMEOUT_MS = 8000;
 
 @Injectable()
 export class HTTPAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
   private base_url: string;
-  // Agregado por Iván Bazán: timeout por request, configurable por entorno
   private timeout_ms: number;
   private readonly logger = new Logger(HTTPAlquilaTuCanchaClient.name);
 
@@ -30,14 +29,13 @@ export class HTTPAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
   }
 
   async getClubs(placeId: string): Promise<Club[]> {
-    // Agregado por Iván Bazán: /clubs nunca devuelve 404 (mock/data/index.js:68 usa `|| []`),
-    // así que acá NO se traduce 404 a vacío: sería enmascarar una anomalía real.
+    // Agregado por Iván Bazán: asimetría deliberada — acá NO se traduce 404 a vacío, porque
+    // `/clubs` devuelve 200 con `[]` para un placeId inexistente (mock/data/index.js:68 usa
+    // `|| []`). Un 404 sería una anomalía real y enmascararla escondería el problema.
     return this.request<Club[]>('getClubs', 'clubs', { params: { placeId } });
   }
 
   async getCourts(clubId: number): Promise<Court[]> {
-    // Agregado por Iván Bazán: el mock responde 404 cuando el club no tiene canchas
-    // (mock/server.js:88-90); para el dominio eso es una lista vacía, no un fallo.
     return this.requestOrEmpty<Court>('getCourts', `/clubs/${clubId}/courts`);
   }
 
@@ -46,19 +44,16 @@ export class HTTPAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
     courtId: number,
     date: Date,
   ): Promise<Slot[]> {
-    // Agregado por Iván Bazán: el mock responde 404 cuando no quedan slots libres
-    // (mock/server.js:138-140). Antes esto tumbaba la búsqueda entera con un 500.
     return this.requestOrEmpty<Slot>(
       'getAvailableSlots',
       `/clubs/${clubId}/courts/${courtId}/slots`,
-      // Agregado por Iván Bazán: misma función que arma el segmento de fecha de la clave de caché.
-      // Que sean la misma es lo que garantiza que el caché no consulte una fecha distinta a la que
-      // pidió el usuario (ver shared/date/date-key.ts).
       { params: { date: toDateKey(date) } },
     );
   }
 
-  // Agregado por Iván Bazán: ejecuta la request traduciendo 404 a lista vacía
+  // Agregado por Iván Bazán: el mock responde 404 cuando un club no tiene canchas o una cancha no
+  // tiene slots libres. Para el dominio eso es una lista vacía, no un fallo: con el código original
+  // ese 404 tumbaba la búsqueda entera con un 500.
   private async requestOrEmpty<T>(
     operation: string,
     url: string,
@@ -75,8 +70,9 @@ export class HTTPAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
     }
   }
 
-  // Agregado por Iván Bazán: único punto de salida HTTP — aplica timeout y convierte
-  // cualquier fallo de axios en AtcUpstreamError para no filtrar detalles de infraestructura.
+  // Agregado por Iván Bazán: único punto de salida HTTP. Aplica el timeout y convierte todo fallo
+  // de axios en un error de dominio: el original dejaba escapar el AxiosError crudo hacia el
+  // dominio, que es un detalle de infraestructura cruzando la frontera.
   private async request<T>(
     operation: string,
     url: string,
@@ -95,8 +91,6 @@ export class HTTPAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
   }
 }
 
-// Agregado por Iván Bazán: extrae el status HTTP sin depender de axios.isAxiosError,
-// que no reconoce los errores serializados que atraviesan capas.
 function statusOf(error: unknown): number | undefined {
   const status = (error as { response?: { status?: unknown } })?.response
     ?.status;

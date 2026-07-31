@@ -7,13 +7,10 @@ import {
   CacheInvalidator,
 } from '../ports/cache-invalidator';
 
-// Agregado por Iván Bazán: una cancelación libera un slot, así que la disponibilidad cacheada de
-// esa cancha quedó corta. Misma invalidación que la reserva — el caché no distingue en qué
-// dirección cambió la disponibilidad, sólo que cambió.
-//
-// Son dos handlers y no uno porque son dos eventos de dominio distintos: unificarlos obligaría a
-// un tipo unión y a un `if` sobre el tipo, que es exactamente lo que el despacho por evento de
-// CQRS evita. La lógica compartida ya está factorizada en el invalidador.
+// Agregado por Iván Bazán: misma invalidación que la reserva — al caché no le importa en qué
+// dirección cambió la disponibilidad, sólo que cambió. Son dos handlers y no uno porque son dos
+// eventos de dominio distintos: unificarlos obligaría a un `if` sobre el tipo, que es justo lo que
+// el despacho por evento de CQRS evita.
 @EventsHandler(SlotAvailableEvent)
 export class SlotAvailableHandler implements IEventHandler<SlotAvailableEvent> {
   constructor(

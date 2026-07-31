@@ -112,7 +112,8 @@ Qué vamos a evaluar? La idea es que este desafío se asemeje lo máximo posible
 # Solución — Iván Bazán
 
 > Todo lo que está por encima de esta línea es el enunciado original, sin modificar.
-> Todo el código agregado lleva un comentario que empieza con `Agregado por Iván Bazán`.
+> Los comentarios que documentan una decisión propia empiezan con `Agregado por Iván Bazán`, y
+> todo archivo agregado o modificado lleva al menos uno.
 
 ## Resultados
 
