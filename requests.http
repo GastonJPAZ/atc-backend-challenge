@@ -1,0 +1,136 @@
+
+#
+# Levantar antes:
+#   redis -> docker compose up -d redis            (queda en el 6380 del host)
+#   mock  -> EVENT_PUBLISHER_URL=http://localhost:3000/events node mock/server.js
+#   api   -> ATC_BASE_URL=http://localhost:4000 REDIS_HOST=localhost \
+#            REDIS_PORT=6380 npx nest start
+#
+# Las respuestas de /search traen dos headers que vale la pena mirar:
+#   X-Data-Freshness: fresh | stale   (stale = la mock no respondió)
+#   X-Data-Complete:  true  | false   (false = falta algún club o cancha)
+
+@api = http://localhost:3000
+@mock = http://localhost:4000
+
+@placeId = ChIJW9fXNZNTtpURV6VYAumGQOw
+@date = 2022-08-25
+
+# Club 166 (Loyal Chacabuco, Rosario) -> canchas 733, 734, 735
+@clubId = 166
+@courtId = 733
+
+
+###############################################################################
+# 1. API PRINCIPAL — lo que hay que optimizar
+###############################################################################
+
+### Búsqueda de disponibilidad (Rosario)
+GET {{api}}/search?placeId={{placeId}}&date={{date}}
+
+### Búsqueda de disponibilidad (La Plata) — otra zona
+GET {{api}}/search?placeId=ChIJoYUAHyvmopUR4xJzVPBE_Lw&date={{date}}
+
+### Segunda llamada idéntica — acá se ve si el cache pegó
+GET {{api}}/search?placeId={{placeId}}&date={{date}}
+
+
+###############################################################################
+# 2. EVENTOS — simular lo que la mock le manda a la API principal
+#
+
+###############################################################################
+
+### booking_created — se ocupa un slot, CAMBIA la disponibilidad
+POST {{api}}/events
+Content-Type: application/json
+
+{
+  "type": "booking_created",
+  "clubId": {{clubId}},
+  "courtId": {{courtId}},
+  "slot": {
+    "price": 4000,
+    "duration": 60,
+    "datetime": "{{date}} 09:00",
+    "start": "09:00",
+    "end": "10:00",
+    "_priority": 0
+  }
+}
+
+### booking_cancelled — se libera un slot, CAMBIA la disponibilidad
+POST {{api}}/events
+Content-Type: application/json
+
+{
+  "type": "booking_cancelled",
+  "clubId": {{clubId}},
+  "courtId": {{courtId}},
+  "slot": {
+    "price": 4000,
+    "duration": 60,
+    "datetime": "{{date}} 09:00",
+    "start": "09:00",
+    "end": "10:00",
+    "_priority": 0
+  }
+}
+
+### court_updated — cambia el nombre de la cancha, NO cambia disponibilidad
+POST {{api}}/events
+Content-Type: application/json
+
+{
+  "type": "court_updated",
+  "clubId": {{clubId}},
+  "courtId": {{courtId}},
+  "fields": ["name"]
+}
+
+### club_updated — atributos varios, NO cambia disponibilidad
+POST {{api}}/events
+Content-Type: application/json
+
+{
+  "type": "club_updated",
+  "clubId": {{clubId}},
+  "fields": ["attributes", "logo_url"]
+}
+
+### club_updated con openhours — OJO: este SÍ cambia la disponibilidad
+POST {{api}}/events
+Content-Type: application/json
+
+{
+  "type": "club_updated",
+  "clubId": {{clubId}},
+  "fields": ["openhours"]
+}
+
+
+###############################################################################
+# 3. MOCK — 
+###############################################################################
+
+### Zonas disponibles
+GET {{mock}}/zones
+
+### Clubes de la zona
+GET {{mock}}/clubs?placeId={{placeId}}
+
+### Detalle de un club
+GET {{mock}}/clubs/{{clubId}}
+
+### Canchas de un club
+GET {{mock}}/clubs/{{clubId}}/courts
+
+### Detalle de una cancha
+GET {{mock}}/clubs/{{clubId}}/courts/{{courtId}}
+
+### Disponibilidad de una cancha para una fecha
+GET {{mock}}/clubs/{{clubId}}/courts/{{courtId}}/slots?date={{date}}
+
+### Respuesta esperada — SOLO para verificar el resultado.
+### Prohibido usarla dentro de la solución.
+GET {{mock}}/test?placeId={{placeId}}&date={{date}}

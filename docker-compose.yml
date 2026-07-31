@@ -13,6 +13,17 @@ services:
       - 3000:3000
     environment:
       ATC_BASE_URL: http://mock:4000
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    depends_on:
+      - redis
+  redis:
+    image: redis:7-alpine
+    command: redis-server --save '' --appendonly no --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      # 6380 en el host para no chocar con otros Redis locales.
+      # Dentro de la red de compose se sigue usando 6379.
+      - 6380:6379
   mock:
     image: atc-challenge:dev
     command: node /usr/src/app/mock/server.js
