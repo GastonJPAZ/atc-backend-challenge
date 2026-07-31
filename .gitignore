@@ -2,6 +2,10 @@
 /dist
 /node_modules
 
+# Agregado por Iván Bazán: el proyecto usa yarn; un package-lock.json de un `npm install`
+# accidental reescribe yarn.lock y no debe entrar al repo
+package-lock.json
+
 # Logs
 logs
 *.log
@@ -26,6 +30,7 @@ lerna-debug.log*
 *.launch
 .settings/
 *.sublime-workspace
+.claude
 
 # IDE - VSCode
 .vscode/*

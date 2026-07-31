@@ -8,7 +8,7 @@ WORKDIR /usr/src/app
 
 COPY --chown=node:node package.json yarn.lock ./
 
-RUN yarn
+RUN yarn install --ignore-engines
 
 COPY --chown=node:node . .
 

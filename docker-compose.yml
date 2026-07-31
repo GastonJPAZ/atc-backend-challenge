@@ -1,4 +1,3 @@
-version: '3.7'
 services:
   api:
     image: atc-challenge:dev
@@ -8,19 +7,40 @@ services:
       target: development
     volumes:
       - .:/usr/src/app
+      - /usr/src/app/node_modules
     command: npm run start:dev
     ports:
       - 3000:3000
     environment:
       ATC_BASE_URL: http://mock:4000
+      # Agregado por Iván Bazán: dentro de la red de compose el host es `redis`; desde el host
+      # (tests de integración y e2e) el default del código apunta a localhost:6379.
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      - redis
   mock:
     image: atc-challenge:dev
     command: node /usr/src/app/mock/server.js
     volumes:
       - ./mock:/usr/src/app/mock
+      - /usr/src/app/mock/node_modules
     ports:
       - 4000:4000
     environment:
-      EVENT_INTERVAL_SECONDS: 10
-      REQUESTS_PER_MINUTE: 60
+      # Agregado por Iván Bazán: overridables desde el host sin cambiar los defaults del challenge.
+      # Los gates de correctitud necesitan intervalo alto (un evento durante los 18s de una
+      # búsqueda en frío muta la disponibilidad y el e2e falla por timing, no por el código):
+      #   EVENT_INTERVAL_SECONDS=600 docker compose up -d mock
+      # La prueba de carga de la Fase 6 lo baja a 1 para estresar.
+      EVENT_INTERVAL_SECONDS: ${EVENT_INTERVAL_SECONDS:-10}
+      REQUESTS_PER_MINUTE: ${REQUESTS_PER_MINUTE:-60}
       EVENT_PUBLISHER_URL: http://api:3000/events
+  # Agregado por Iván Bazán: caché de la Fase 3. Persistencia desactivada a propósito
+  # (`--save "" --appendonly no`): esto es un caché, no un almacén. Todo dato es reconstruible
+  # desde el upstream y toda clave lleva TTL, así que escribir RDB/AOF sólo costaría I/O y
+  # arrastraría datos vencidos entre reinicios.
+  redis:
+    image: redis:7-alpine
+    command: redis-server --save "" --appendonly no
+    ports:
+      - 6379:6379
