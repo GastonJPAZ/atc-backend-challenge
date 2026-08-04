@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import * as moment from 'moment';
 
 import { AlquilaTuCanchaClient } from '../../domain/ports/aquila-tu-cancha.client';
@@ -92,6 +93,63 @@ describe('GetAvailabilityHandler', () => {
     await handler.execute(query);
     expect(client.getClubsCalls).toBe(1);
   });
+
+  it('dispatches getCourts and getAvailableSlots in parallel for multiple clubs', async () => {
+    client.clubs = { '123': [makeClub(1), makeClub(2)] };
+    client.courts = { '1': [makeCourt(1)], '2': [makeCourt(1)] };
+    client.slots = { '1_1_2022-12-05': [], '2_1_2022-12-05': [] };
+    const query = new GetAvailabilityQuery('123', moment('2022-12-05').toDate());
+
+    await handler.execute(query);
+
+    expect(client.getCourtsCalls).toBe(2);
+    expect(client.getSlotsCalls).toBe(2);
+  });
+
+  it('returns [] and logs warn when getClubs throws', async () => {
+    client.throwOnGetClubs = true;
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const query = new GetAvailabilityQuery('123', moment('2022-12-05').toDate());
+
+    const result = await handler.execute(query);
+
+    expect(result).toEqual([]);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    warnSpy.mockRestore();
+  });
+
+  it('excludes club and logs warn when getCourts throws', async () => {
+    client.clubs = { '123': [makeClub(1), makeClub(2)] };
+    client.courts = { '1': [makeCourt(1)] };
+    client.slots = { '1_1_2022-12-05': [] };
+    client.throwOnGetCourts = new Set([2]);
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const query = new GetAvailabilityQuery('123', moment('2022-12-05').toDate());
+
+    const result = await handler.execute(query);
+
+    expect(result).toHaveLength(1);
+    expect(result[0].id).toBe(1);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    warnSpy.mockRestore();
+  });
+
+  it('returns available:[] and logs warn when getAvailableSlots throws', async () => {
+    client.clubs = { '123': [makeClub(1)] };
+    client.courts = { '1': [makeCourt(1), makeCourt(2)] };
+    client.slots = { '1_1_2022-12-05': [{ price: 100, duration: 60, datetime: '2022-12-05T10:00', start: '10:00', end: '11:00', _priority: 1 }] };
+    client.throwOnGetSlots = new Set(['1_2']);
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const query = new GetAvailabilityQuery('123', moment('2022-12-05').toDate());
+
+    const result = await handler.execute(query);
+
+    expect(result[0].courts).toHaveLength(2);
+    expect(result[0].courts[0].available).toHaveLength(1);
+    expect(result[0].courts[1].available).toEqual([]);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    warnSpy.mockRestore();
+  });
 });
 
 function makeClub(id: number): Club {
@@ -134,13 +192,18 @@ class FakeAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
   getClubsCalls = 0;
   getCourtsCalls = 0;
   getSlotsCalls = 0;
+  throwOnGetClubs = false;
+  throwOnGetCourts = new Set<number>();
+  throwOnGetSlots = new Set<string>();
 
   async getClubs(placeId: string): Promise<Club[]> {
     this.getClubsCalls++;
+    if (this.throwOnGetClubs) throw new Error('API down');
     return this.clubs[placeId];
   }
   async getCourts(clubId: number): Promise<Court[]> {
     this.getCourtsCalls++;
+    if (this.throwOnGetCourts.has(clubId)) throw new Error('API down');
     return this.courts[String(clubId)];
   }
   async getAvailableSlots(
@@ -149,6 +212,7 @@ class FakeAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
     date: Date,
   ): Promise<Slot[]> {
     this.getSlotsCalls++;
+    if (this.throwOnGetSlots.has(`${clubId}_${courtId}`)) throw new Error('API down');
     return this.slots[
       `${clubId}_${courtId}_${moment(date).format('YYYY-MM-DD')}`
     ];

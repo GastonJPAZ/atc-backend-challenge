@@ -1,5 +1,83 @@
 # ATC Backend Challenge — Registro de cambios
 
+## [3] Paralelización y resiliencia del handler de disponibilidad
+
+### Problema
+
+`GetAvailabilityHandler.execute()` realizaba llamadas HTTP de forma **secuencial** aunque no existía ninguna dependencia entre ellas:
+
+- `getCourts(clubId)` por cada club: N llamadas en fila
+- `getAvailableSlots(clubId, courtId, date)` por cada cancha: N×M llamadas en fila
+
+Con 5 clubes × 3 canchas → **16 llamadas HTTP en secuencia**. La latencia total era la suma de todas las latencias individuales.
+
+Además, el handler **no tenía manejo de errores**. Si la API mock estaba caída, cualquier cache miss lanzaba una excepción no capturada → respuesta 500. El README establece explícitamente: *"Es preferible devolver resultados desactualizados que no devolver nada"*.
+
+### Solución
+
+Dos mejoras ortogonales aplicadas exclusivamente en `GetAvailabilityHandler`:
+
+**1. Paralelización con `Promise.all`**
+
+Se reemplazaron los loops `for...of` secuenciales por `Promise.all` en dos niveles:
+- Todos los `getCourts` de los clubes se disparan en paralelo
+- Todos los `getAvailableSlots` de las canchas de un club se disparan en paralelo
+
+Con cache caliente no hay efecto (0 llamadas HTTP igual). El beneficio se nota en cold start.
+
+**2. Resiliencia con `try/catch` por recurso**
+
+Cada llamada al cliente HTTP fue encapsulada en su propio método privado con `try/catch`:
+
+| Método | En caso de error | Efecto en la respuesta |
+|---|---|---|
+| `getClubs` | Devuelve `[]` | Respuesta vacía |
+| `getCourts` | Devuelve `null` | El club es excluido de la respuesta |
+| `getSlots` | Devuelve `[]` | La cancha aparece con `available: []` |
+
+Todos los errores se loguean con `Logger.warn` de NestJS.
+
+### Arquitectura
+
+El handler se refactorizó en 4 métodos privados:
+
+```
+execute()
+ ├── getClubs(placeId)                   → Club[] | []        (error → [])
+ └── Promise.all(clubs.map(
+       getClubWithAvailability()
+        ├── getCourts(clubId)             → Court[] | null     (error → null → club excluido)
+        └── Promise.all(courts.map(
+              getSlots(clubId, courtId)   → Slot[]             (error → [])
+            ))
+     ))
+```
+
+### Decisiones de diseño
+
+**¿Por qué `null` en `getCourts` y `[]` en `getSlots`?**
+Son señales distintas: `null` en courts significa "no tenemos info de este club, excluirlo". `[]` en slots significa "la cancha existe pero no pudimos obtener disponibilidad" — la cancha sigue siendo válida.
+
+**¿Por qué `Logger` como propiedad de clase y no inyectado?**
+Es el patrón estándar de NestJS para loggers internos. No requiere cambios en el módulo ni en los tests de integración. Se mockea con `jest.spyOn(Logger.prototype, 'warn')` en unit tests.
+
+**¿Por qué solo `GetAvailabilityHandler`?**
+Los event handlers (club-updated, court-updated, slot-booked, slot-cancelled) no realizan llamadas HTTP — solo invalidan caché. No tienen problema de latencia ni de resiliencia en este momento.
+
+### Archivos modificados
+- `src/domain/handlers/get-availability.handler.ts` — refactorizado
+- `src/domain/handlers/get-availability.handler.spec.ts` — extendido con nuevos tests
+
+### Tests agregados
+- `dispatches getCourts and getAvailableSlots in parallel for multiple clubs` — AC2 + AC3
+- `returns [] and logs warn when getClubs throws` — AC4
+- `excludes club and logs warn when getCourts throws` — AC5
+- `returns available:[] and logs warn when getAvailableSlots throws` — AC6
+
+**Resultado: 14/14 tests pasando.**
+
+---
+
 ## [2] Capa de caché — Invalidación orientada a eventos
 
 ### Problema

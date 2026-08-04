@@ -1,4 +1,4 @@
-import { Inject } from '@nestjs/common';
+import { Inject, Logger } from '@nestjs/common';
 import { IQueryHandler, QueryHandler } from '@nestjs/cqrs';
 import * as moment from 'moment';
 
@@ -6,6 +6,9 @@ import {
   ClubWithAvailability,
   GetAvailabilityQuery,
 } from '../commands/get-availaiblity.query';
+import { Club } from '../model/club';
+import { Court } from '../model/court';
+import { Slot } from '../model/slot';
 import {
   ALQUILA_TU_CANCHA_CLIENT,
   AlquilaTuCanchaClient,
@@ -16,6 +19,8 @@ import { CACHE_CLIENT, CacheClient } from '../ports/cache.client';
 export class GetAvailabilityHandler
   implements IQueryHandler<GetAvailabilityQuery>
 {
+  private readonly logger = new Logger(GetAvailabilityHandler.name);
+
   constructor(
     @Inject(ALQUILA_TU_CANCHA_CLIENT)
     private alquilaTuCanchaClient: AlquilaTuCanchaClient,
@@ -24,56 +29,104 @@ export class GetAvailabilityHandler
   ) {}
 
   async execute(query: GetAvailabilityQuery): Promise<ClubWithAvailability[]> {
-    const clubsKey = `clubs:${query.placeId}`;
-    let clubs = await this.cache.get(clubsKey);
+    const clubs = await this.getClubs(query.placeId);
+    if (!clubs.length) return [];
 
-    if (!clubs) {
-      clubs = await this.alquilaTuCanchaClient.getClubs(query.placeId);
-      await this.cache.set(clubsKey, clubs);
-      for (const club of clubs as any[]) {
-        this.cache.set(`club-place:${club.id}`, query.placeId);
-      }
-    }
-
-    const clubs_with_availability: ClubWithAvailability[] = [];
     const dateStr = moment(query.date).format('YYYY-MM-DD');
 
-    for (const club of clubs as any[]) {
-      const courtsKey = `courts:${club.id}`;
-      let courts = await this.cache.get(courtsKey);
+    const results = await Promise.all(
+      clubs.map((club) =>
+        this.getClubWithAvailability(club, query.date, dateStr),
+      ),
+    );
 
-      if (!courts) {
-        courts = await this.alquilaTuCanchaClient.getCourts(club.id);
-        await this.cache.set(courtsKey, courts);
+    return results.filter((c): c is ClubWithAvailability => c !== null);
+  }
+
+  private async getClubs(placeId: string): Promise<Club[]> {
+    const key = `clubs:${placeId}`;
+    const cached = await this.cache.get<Club[]>(key);
+    if (cached) return cached;
+
+    try {
+      const clubs = await this.alquilaTuCanchaClient.getClubs(placeId);
+      await this.cache.set(key, clubs);
+      for (const club of clubs) {
+        this.cache.set(`club-place:${club.id}`, placeId);
       }
-
-      const courts_with_availability: ClubWithAvailability['courts'] = [];
-
-      for (const court of courts as any[]) {
-        const slotKey = `slots:${club.id}:${court.id}:${dateStr}`;
-        let slots = await this.cache.get(slotKey);
-
-        if (!slots) {
-          slots = await this.alquilaTuCanchaClient.getAvailableSlots(
-            club.id,
-            court.id,
-            query.date,
-          );
-          await this.cache.set(slotKey, slots);
-        }
-
-        courts_with_availability.push({
-          ...court,
-          available: slots,
-        });
-      }
-
-      clubs_with_availability.push({
-        ...club,
-        courts: courts_with_availability,
-      });
+      return clubs;
+    } catch (err) {
+      this.logger.warn(`getClubs failed for placeId=${placeId}`, err);
+      return [];
     }
+  }
 
-    return clubs_with_availability;
+  private async getClubWithAvailability(
+    club: Club,
+    date: Date,
+    dateStr: string,
+  ): Promise<ClubWithAvailability | null> {
+    const courts = await this.getCourts(club.id);
+    if (!courts) return null;
+
+    const courtsWithAvailability = await Promise.all(
+      courts.map((court) =>
+        this.getCourtWithAvailability(club.id, court, date, dateStr),
+      ),
+    );
+
+    return { ...club, courts: courtsWithAvailability };
+  }
+
+  private async getCourts(clubId: number): Promise<Court[] | null> {
+    const key = `courts:${clubId}`;
+    const cached = await this.cache.get<Court[]>(key);
+    if (cached) return cached;
+
+    try {
+      const courts = await this.alquilaTuCanchaClient.getCourts(clubId);
+      await this.cache.set(key, courts);
+      return courts;
+    } catch (err) {
+      this.logger.warn(`getCourts failed for clubId=${clubId}`, err);
+      return null;
+    }
+  }
+
+  private async getCourtWithAvailability(
+    clubId: number,
+    court: Court,
+    date: Date,
+    dateStr: string,
+  ): Promise<Court & { available: Slot[] }> {
+    const slots = await this.getSlots(clubId, court.id, date, dateStr);
+    return { ...court, available: slots };
+  }
+
+  private async getSlots(
+    clubId: number,
+    courtId: number,
+    date: Date,
+    dateStr: string,
+  ): Promise<Slot[]> {
+    const key = `slots:${clubId}:${courtId}:${dateStr}`;
+    const cached = await this.cache.get<Slot[]>(key);
+    if (cached) return cached;
+
+    try {
+      const slots = await this.alquilaTuCanchaClient.getAvailableSlots(
+        clubId,
+        courtId,
+        date,
+      );
+      await this.cache.set(key, slots);
+      return slots;
+    } catch (err) {
+      this.logger.warn(
+        `getAvailableSlots failed for clubId=${clubId} courtId=${courtId}`,
+        err,
+      );
+      return [];
+    }
   }
 }
