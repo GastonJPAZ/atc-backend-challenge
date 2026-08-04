@@ -15,6 +15,9 @@ import {
 } from '../ports/aquila-tu-cancha.client';
 import { CACHE_CLIENT, CacheClient } from '../ports/cache.client';
 
+const TTL_1H_MS = 60 * 60 * 1000;
+const TTL_24H_MS = 24 * 60 * 60 * 1000;
+
 @QueryHandler(GetAvailabilityQuery)
 export class GetAvailabilityHandler
   implements IQueryHandler<GetAvailabilityQuery>
@@ -50,9 +53,9 @@ export class GetAvailabilityHandler
 
     try {
       const clubs = await this.alquilaTuCanchaClient.getClubs(placeId);
-      await this.cache.set(key, clubs);
+      await this.cache.set(key, clubs, TTL_1H_MS);
       for (const club of clubs) {
-        this.cache.set(`club-place:${club.id}`, placeId);
+        this.cache.set(`club-place:${club.id}`, placeId, TTL_1H_MS);
       }
       return clubs;
     } catch (err) {
@@ -85,7 +88,7 @@ export class GetAvailabilityHandler
 
     try {
       const courts = await this.alquilaTuCanchaClient.getCourts(clubId);
-      await this.cache.set(key, courts);
+      await this.cache.set(key, courts, TTL_1H_MS);
       return courts;
     } catch (err) {
       this.logger.warn(`getCourts failed for clubId=${clubId}`, err);
@@ -119,7 +122,7 @@ export class GetAvailabilityHandler
         courtId,
         date,
       );
-      await this.cache.set(key, slots);
+      await this.cache.set(key, slots, TTL_24H_MS);
       return slots;
     } catch (err) {
       this.logger.warn(

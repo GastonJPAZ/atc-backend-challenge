@@ -2,16 +2,30 @@ import { Injectable } from '@nestjs/common';
 
 import { CacheClient } from '../../domain/ports/cache.client';
 
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number | null;
+}
+
 @Injectable()
 export class InMemoryCacheClient implements CacheClient {
-  private store = new Map<string, unknown>();
+  private store = new Map<string, CacheEntry<unknown>>();
 
   async get<T>(key: string): Promise<T | null> {
-    return (this.store.get(key) as T) ?? null;
+    const entry = this.store.get(key) as CacheEntry<T> | undefined;
+    if (!entry) return null;
+
+    if (entry.expiresAt !== null && Date.now() > entry.expiresAt) {
+      this.store.delete(key);
+      return null;
+    }
+
+    return entry.value;
   }
 
-  async set<T>(key: string, value: T): Promise<void> {
-    this.store.set(key, value);
+  async set<T>(key: string, value: T, ttlMs?: number): Promise<void> {
+    const expiresAt = ttlMs != null ? Date.now() + ttlMs : null;
+    this.store.set(key, { value, expiresAt });
   }
 
   async delete(key: string): Promise<void> {

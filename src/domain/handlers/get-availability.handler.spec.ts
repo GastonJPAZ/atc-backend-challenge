@@ -1,6 +1,8 @@
 import { Logger } from '@nestjs/common';
 import * as moment from 'moment';
 
+import { InMemoryCacheClient } from '../../infrastructure/cache/in-memory-cache.client';
+
 import { AlquilaTuCanchaClient } from '../../domain/ports/aquila-tu-cancha.client';
 import { CacheClient } from '../../domain/ports/cache.client';
 import { GetAvailabilityQuery } from '../commands/get-availaiblity.query';
@@ -150,6 +152,56 @@ describe('GetAvailabilityHandler', () => {
     expect(warnSpy).toHaveBeenCalledTimes(1);
     warnSpy.mockRestore();
   });
+
+  it('returns null for expired cache entry', async () => {
+    const cache = new InMemoryCacheClient();
+    await cache.set('k', 'value', 1);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(await cache.get('k')).toBeNull();
+  });
+
+  it('caches clubs with 1h TTL and slots with 24h TTL', async () => {
+    const client = new FakeAlquilaTuCanchaClient();
+    const cache = new FakeCacheClient();
+    const handler = new GetAvailabilityHandler(client as any, cache as any);
+    const setSpy = jest.spyOn(cache, 'set');
+
+    const club = makeClub(1);
+    const court = makeCourt(1);
+    const date = new Date('2022-08-25');
+    client.clubs['place1'] = [club];
+    client.courts[1] = [court];
+    client.slots['1_1_2022-08-25'] = [];
+
+    await handler.execute(new GetAvailabilityQuery('place1', date));
+
+    const clubsCall = setSpy.mock.calls.find(([key]) => key.startsWith('clubs:'));
+    const slotsCall = setSpy.mock.calls.find(([key]) => key.startsWith('slots:'));
+    expect(clubsCall?.[2]).toBe(3_600_000);
+    expect(slotsCall?.[2]).toBe(86_400_000);
+  });
+
+  it('re-fetches slots from API when cache entry has expired', async () => {
+    const client = new FakeAlquilaTuCanchaClient();
+    const cache = new InMemoryCacheClient();
+    const handler = new GetAvailabilityHandler(client as any, cache as any);
+
+    const club = makeClub(1);
+    const court = makeCourt(1);
+    const date = new Date('2022-08-25');
+    client.clubs['place1'] = [club];
+    client.courts[1] = [court];
+    client.slots['1_1_2022-08-25'] = [];
+
+    await handler.execute(new GetAvailabilityQuery('place1', date));
+    expect(client.getSlotsCalls).toBe(1);
+
+    await cache.set('slots:1:1:2022-08-25', [], 1);
+    await new Promise((r) => setTimeout(r, 10));
+
+    await handler.execute(new GetAvailabilityQuery('place1', date));
+    expect(client.getSlotsCalls).toBe(2);
+  });
 });
 
 function makeClub(id: number): Club {
@@ -225,7 +277,7 @@ class FakeCacheClient implements CacheClient {
   async get<T>(key: string): Promise<T | null> {
     return (this.store.get(key) as T) ?? null;
   }
-  async set<T>(key: string, value: T): Promise<void> {
+  async set<T>(key: string, value: T, _ttlMs?: number): Promise<void> {
     this.store.set(key, value);
   }
   async delete(key: string): Promise<void> {

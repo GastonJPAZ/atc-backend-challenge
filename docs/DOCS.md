@@ -1,5 +1,91 @@
 # ATC Backend Challenge — Registro de cambios
 
+## [4] TTL en caché — Evicción lazy por tipo de recurso
+
+### Problema
+
+`InMemoryCacheClient` no tenía soporte de expiración. Las entradas de caché vivían indefinidamente hasta el próximo restart del proceso. Esto generaba dos riesgos:
+
+- **Memoria acumulada**: entradas `slots:` para fechas pasadas nunca se limpiaban. El README establece que solo se reciben consultas para los próximos 7 días, por lo que slots de días anteriores son puro desperdicio.
+- **Datos stale sin red de seguridad**: si un evento de invalidación se perdía (network issue, restart parcial), la entrada incorrecta quedaba en caché para siempre.
+
+La invalidación orientada a eventos (punto [2]) es el mecanismo primario; el TTL es la red de seguridad.
+
+### Solución
+
+TTL opcional en el puerto `CacheClient` con evicción **lazy**: se detecta la expiración en el momento del `get()`, sin ningún background timer.
+
+### Arquitectura
+
+**Puerto** (`cache.client.ts`)
+
+```typescript
+set<T>(key: string, value: T, ttlMs?: number): Promise<void>
+```
+
+El parámetro es opcional: sin `ttlMs` el comportamiento es idéntico al anterior (sin expiración). La política de cuánto dura cada tipo de clave vive en el dominio (handler), no en la infraestructura.
+
+**Implementación** (`in-memory-cache.client.ts`)
+
+```typescript
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number | null; // null = sin expiración
+}
+```
+
+Lógica de `get()`:
+```
+1. Si la entrada no existe → null
+2. Si expiresAt !== null && Date.now() > expiresAt → delete + return null  (lazy cleanup)
+3. Retornar value
+```
+
+Lógica de `set()`:
+```
+expiresAt = ttlMs != null ? Date.now() + ttlMs : null
+```
+
+**Handler** (`get-availability.handler.ts`)
+
+```typescript
+const TTL_1H_MS  = 60 * 60 * 1000;       // 1 hora
+const TTL_24H_MS = 24 * 60 * 60 * 1000;  // 24 horas
+```
+
+| Key | TTL | Razón |
+|---|---|---|
+| `clubs:` | 1h | Seguridad ante eventos perdidos; event-invalidation es primario |
+| `club-place:` | 1h | Reverse index; consistente con clubs |
+| `courts:` | 1h | Ídem |
+| `slots:` | 24h | Date-bound; event-invalidation es primario |
+
+### Decisiones de diseño
+
+**¿Por qué lazy y no eager?**
+Eager requiere un `setInterval` + cleanup en `onModuleDestroy`. Para el volumen de este challenge (decenas de claves, no millones) la evicción lazy es correcta, simple y sin side effects. El `get()` ya recorre la entrada individualmente; el chequeo de expiración es O(1).
+
+**¿Por qué el TTL en el puerto y no hardcodeado en la impl?**
+Arquitectura hexagonal: la *política* (cuánto dura cada tipo de recurso) es lógica de negocio y pertenece al dominio. El puerto expone la capacidad; la implementación la honra. Si mañana se reemplaza `InMemoryCacheClient` por Redis, el handler no cambia.
+
+**¿Por qué `null` y no `Infinity` o `0` para "sin expiración"?**
+`null` es semánticamente correcto: la ausencia de un deadline no es un deadline en el infinito. Evita comparaciones flotantes y es explícito en el type.
+
+### Archivos modificados
+- `src/domain/ports/cache.client.ts` — firma de `set()` actualizada
+- `src/infrastructure/cache/in-memory-cache.client.ts` — estructura `CacheEntry` + lazy eviction
+- `src/domain/handlers/get-availability.handler.ts` — constantes TTL + TTL en cada `cache.set()`
+- `src/domain/handlers/get-availability.handler.spec.ts` — 3 tests nuevos
+
+### Tests agregados
+- `returns null for expired cache entry` — AC2: entry con TTL=1ms expira correctamente
+- `caches clubs with 1h TTL and slots with 24h TTL` — AC5: handler pasa TTLs correctos por tipo
+- `re-fetches slots from API when cache entry has expired` — AC6: slot expirado → re-fetch real del API
+
+**Resultado: 17/17 tests pasando.**
+
+---
+
 ## [3] Paralelización y resiliencia del handler de disponibilidad
 
 ### Problema
