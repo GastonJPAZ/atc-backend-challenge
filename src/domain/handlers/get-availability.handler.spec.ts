@@ -1,6 +1,7 @@
 import * as moment from 'moment';
 
 import { AlquilaTuCanchaClient } from '../../domain/ports/aquila-tu-cancha.client';
+import { CacheClient } from '../../domain/ports/cache.client';
 import { GetAvailabilityQuery } from '../commands/get-availaiblity.query';
 import { Club } from '../model/club';
 import { Court } from '../model/court';
@@ -10,18 +11,45 @@ import { GetAvailabilityHandler } from './get-availability.handler';
 describe('GetAvailabilityHandler', () => {
   let handler: GetAvailabilityHandler;
   let client: FakeAlquilaTuCanchaClient;
+  let cache: FakeCacheClient;
 
   beforeEach(() => {
     client = new FakeAlquilaTuCanchaClient();
-    handler = new GetAvailabilityHandler(client);
+    cache = new FakeCacheClient();
+    handler = new GetAvailabilityHandler(client, cache);
   });
 
   it('returns the availability', async () => {
     client.clubs = {
-      '123': [{ id: 1 }],
+      '123': [{
+        id: 1,
+        permalink: 'test-club',
+        name: 'Test Club',
+        logo: 'test.png',
+        logo_url: 'http://example.com/test.png',
+        background: 'bg.jpeg',
+        background_url: 'http://example.com/bg.jpeg',
+        location: { name: 'Test St 1', city: 'Rosario', lat: '-32.9', lng: '-60.6' },
+        zone: {
+          id: 20,
+          name: 'Rosario',
+          full_name: 'Rosario, Santa Fe, Argentina',
+          placeid: '123',
+          country: { id: 1, name: 'Argentina', iso_code: 'ar' },
+        },
+        props: { sponsor: false, favorite: false, stars: '5.00', payment: false },
+        attributes: [],
+        openhours: [{ day_of_week: 1, open_time: 8, close_time: 22, open: true }],
+        _priority: 1,
+      }],
     };
     client.courts = {
-      '1': [{ id: 1 }],
+      '1': [{
+        id: 1,
+        name: 'Cancha 1',
+        attributes: { floor: 'synthetic', light: true, roofed: true, beelup: false },
+        sports: [],
+      }],
     };
     client.slots = {
       '1_1_2022-12-05': [],
@@ -33,18 +61,86 @@ describe('GetAvailabilityHandler', () => {
       new GetAvailabilityQuery(placeId, date),
     );
 
-    expect(response).toEqual([{ id: 1, courts: [{ id: 1, available: [] }] }]);
+    expect(response).toEqual([
+      expect.objectContaining({
+        id: 1,
+        courts: [expect.objectContaining({ id: 1, available: [] })],
+      }),
+    ]);
+  });
+
+  it('caches clubs on first call and skips HTTP on second call', async () => {
+    client.clubs = { '123': [makeClub(1)] };
+    client.courts = { '1': [makeCourt(1)] };
+    client.slots = { '1_1_2022-12-05': [] };
+    const query = new GetAvailabilityQuery('123', moment('2022-12-05').toDate());
+
+    await handler.execute(query);
+    await handler.execute(query);
+
+    expect(client.getClubsCalls).toBe(1);
+    expect(client.getCourtsCalls).toBe(1);
+    expect(client.getSlotsCalls).toBe(1);
+  });
+
+  it('fetches fresh data after cache miss', async () => {
+    client.clubs = { '123': [makeClub(1)] };
+    client.courts = { '1': [makeCourt(1)] };
+    client.slots = { '1_1_2022-12-05': [] };
+    const query = new GetAvailabilityQuery('123', moment('2022-12-05').toDate());
+
+    await handler.execute(query);
+    expect(client.getClubsCalls).toBe(1);
   });
 });
+
+function makeClub(id: number): Club {
+  return {
+    id,
+    permalink: `club-${id}`,
+    name: `Club ${id}`,
+    logo: 'logo.png',
+    logo_url: 'http://example.com/logo.png',
+    background: 'bg.jpeg',
+    background_url: 'http://example.com/bg.jpeg',
+    location: { name: 'St 1', city: 'Rosario', lat: '-32.9', lng: '-60.6' },
+    zone: {
+      id: 20,
+      name: 'Rosario',
+      full_name: 'Rosario, Santa Fe, Argentina',
+      placeid: '123',
+      country: { id: 1, name: 'Argentina', iso_code: 'ar' },
+    },
+    props: { sponsor: false, favorite: false, stars: '5.00', payment: false },
+    attributes: [],
+    openhours: [],
+    _priority: 1,
+  };
+}
+
+function makeCourt(id: number): Court {
+  return {
+    id,
+    name: `Court ${id}`,
+    attributes: { floor: 'synthetic', light: true, roofed: true, beelup: false },
+    sports: [],
+  };
+}
 
 class FakeAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
   clubs: Record<string, Club[]> = {};
   courts: Record<string, Court[]> = {};
   slots: Record<string, Slot[]> = {};
+  getClubsCalls = 0;
+  getCourtsCalls = 0;
+  getSlotsCalls = 0;
+
   async getClubs(placeId: string): Promise<Club[]> {
+    this.getClubsCalls++;
     return this.clubs[placeId];
   }
   async getCourts(clubId: number): Promise<Court[]> {
+    this.getCourtsCalls++;
     return this.courts[String(clubId)];
   }
   async getAvailableSlots(
@@ -52,8 +148,28 @@ class FakeAlquilaTuCanchaClient implements AlquilaTuCanchaClient {
     courtId: number,
     date: Date,
   ): Promise<Slot[]> {
+    this.getSlotsCalls++;
     return this.slots[
       `${clubId}_${courtId}_${moment(date).format('YYYY-MM-DD')}`
     ];
+  }
+}
+
+class FakeCacheClient implements CacheClient {
+  private store = new Map<string, unknown>();
+
+  async get<T>(key: string): Promise<T | null> {
+    return (this.store.get(key) as T) ?? null;
+  }
+  async set<T>(key: string, value: T): Promise<void> {
+    this.store.set(key, value);
+  }
+  async delete(key: string): Promise<void> {
+    this.store.delete(key);
+  }
+  async deleteByPrefix(prefix: string): Promise<void> {
+    for (const key of this.store.keys()) {
+      if (key.startsWith(prefix)) this.store.delete(key);
+    }
   }
 }
