@@ -31,7 +31,7 @@ export class GetAvailabilityHandler
       clubs = await this.alquilaTuCanchaClient.getClubs(query.placeId);
       await this.cache.set(clubsKey, clubs);
       for (const club of clubs as any[]) {
-        await this.cache.set(`club-place:${club.id}`, query.placeId);
+        this.cache.set(`club-place:${club.id}`, query.placeId);
       }
     }
 
