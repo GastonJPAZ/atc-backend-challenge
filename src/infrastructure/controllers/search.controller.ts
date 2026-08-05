@@ -14,7 +14,18 @@ const GetAvailabilitySchema = z.object({
   date: z
     .string()
     .regex(/\d{4}-\d{2}-\d{2}/)
-    .refine((date) => moment(date).isValid())
+    .refine((date) => moment(date).isValid(), { message: 'Invalid date' })
+    .refine(
+      (date) => {
+        const d = moment(date).startOf('day');
+        const today = moment().startOf('day');
+        return (
+          d.isSameOrAfter(today) &&
+          d.isSameOrBefore(moment().add(7, 'days').startOf('day'))
+        );
+      },
+      { message: 'Date must be within the next 7 days' },
+    )
     .transform((date) => moment(date).toDate()),
 });
 

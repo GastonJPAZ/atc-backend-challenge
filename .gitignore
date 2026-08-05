@@ -33,3 +33,10 @@ lerna-debug.log*
 !.vscode/tasks.json
 !.vscode/launch.json
 !.vscode/extensions.json
+# Pi / gentle-ai runtime state
+.atl/
+.gentle-ai/
+gentle-ai.lock
+
+# Generated lock file (project uses yarn)
+package-lock.json
