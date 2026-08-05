@@ -11,12 +11,16 @@ interface CacheEntry<T> {
 export class InMemoryCacheClient implements CacheClient {
   private store = new Map<string, CacheEntry<unknown>>();
 
+  async getStale<T>(key: string): Promise<T | null> {
+    const entry = this.store.get(key) as CacheEntry<T> | undefined;
+    return entry ? entry.value : null;
+  }
+
   async get<T>(key: string): Promise<T | null> {
     const entry = this.store.get(key) as CacheEntry<T> | undefined;
     if (!entry) return null;
 
     if (entry.expiresAt !== null && Date.now() > entry.expiresAt) {
-      this.store.delete(key);
       return null;
     }
 

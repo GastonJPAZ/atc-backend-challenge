@@ -28,6 +28,9 @@ class FakeCacheClient implements CacheClient {
   async get<T>(key: string): Promise<T | null> {
     return (this.store.get(key) as T) ?? null;
   }
+  async getStale<T>(key: string): Promise<T | null> {
+    return (this.store.get(key) as T) ?? null;
+  }
   async set<T>(key: string, value: T): Promise<void> {
     this.store.set(key, value);
   }

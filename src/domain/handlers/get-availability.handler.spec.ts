@@ -160,6 +160,53 @@ describe('GetAvailabilityHandler', () => {
     expect(await cache.get('k')).toBeNull();
   });
 
+  it('serves stale clubs when upstream fails after TTL expires', async () => {
+    const realCache = new InMemoryCacheClient();
+    const swr_handler = new GetAvailabilityHandler(client as any, realCache as any);
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+    // Pre-populate cache directly with 1ms TTL so it expires immediately
+    const staleClubs = [makeClub(1)];
+    await realCache.set('clubs:place1', staleClubs, 1);
+    await realCache.set('courts:1', [makeCourt(1)], 60_000);
+    await realCache.set('slots:1:1:2022-12-05', [], 60_000);
+    await new Promise((r) => setTimeout(r, 10)); // let clubs TTL expire
+
+    // Upstream fails
+    client.throwOnGetClubs = true;
+
+    const result = await swr_handler.execute(new GetAvailabilityQuery('place1', new Date('2022-12-05')));
+
+    // Stale clubs served — not empty
+    expect(result).toHaveLength(1);
+    expect(result[0].id).toBe(1);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('stale'));
+    warnSpy.mockRestore();
+  });
+
+  it('serves stale slots when upstream fails after TTL expires', async () => {
+    const realCache = new InMemoryCacheClient();
+    const swr_handler = new GetAvailabilityHandler(client as any, realCache as any);
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+    const staleSlots = [{ price: 100, duration: 60, datetime: '2022-12-05T10:00', start: '10:00', end: '11:00', _priority: 1 }];
+
+    // Pre-populate cache: clubs/courts fresh, slots with 1ms TTL
+    await realCache.set('clubs:place1', [makeClub(1)], 60_000);
+    await realCache.set('courts:1', [makeCourt(1)], 60_000);
+    await realCache.set('slots:1:1:2022-12-05', staleSlots, 1);
+    await new Promise((r) => setTimeout(r, 10)); // let slots TTL expire
+
+    // Upstream fails on slots
+    client.throwOnGetSlots = new Set(['1_1']);
+
+    const result = await swr_handler.execute(new GetAvailabilityQuery('place1', new Date('2022-12-05')));
+
+    expect(result[0].courts[0].available).toEqual(staleSlots);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('stale'));
+    warnSpy.mockRestore();
+  });
+
   it('caches clubs with 1h TTL and slots with 24h TTL', async () => {
     const client = new FakeAlquilaTuCanchaClient();
     const cache = new FakeCacheClient();
@@ -275,6 +322,9 @@ class FakeCacheClient implements CacheClient {
   private store = new Map<string, unknown>();
 
   async get<T>(key: string): Promise<T | null> {
+    return (this.store.get(key) as T) ?? null;
+  }
+  async getStale<T>(key: string): Promise<T | null> {
     return (this.store.get(key) as T) ?? null;
   }
   async set<T>(key: string, value: T, _ttlMs?: number): Promise<void> {

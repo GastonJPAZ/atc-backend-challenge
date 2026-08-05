@@ -54,12 +54,19 @@ export class GetAvailabilityHandler
     try {
       const clubs = await this.alquilaTuCanchaClient.getClubs(placeId);
       await this.cache.set(key, clubs, TTL_1H_MS);
-      for (const club of clubs) {
-        this.cache.set(`club-place:${club.id}`, placeId, TTL_1H_MS);
-      }
+      await Promise.all(
+        clubs.map((club) =>
+          this.cache.set(`club-place:${club.id}`, placeId, TTL_1H_MS),
+        ),
+      );
       return clubs;
     } catch (err) {
-      this.logger.warn(`getClubs failed for placeId=${placeId}`, err);
+      const stale = await this.cache.getStale<Club[]>(key);
+      if (stale) {
+        this.logger.warn(`getClubs upstream failed, serving stale for placeId=${placeId}`);
+        return stale;
+      }
+      this.logger.warn(`getClubs failed and no stale data for placeId=${placeId}`, err);
       return [];
     }
   }
@@ -91,7 +98,12 @@ export class GetAvailabilityHandler
       await this.cache.set(key, courts, TTL_1H_MS);
       return courts;
     } catch (err) {
-      this.logger.warn(`getCourts failed for clubId=${clubId}`, err);
+      const stale = await this.cache.getStale<Court[]>(key);
+      if (stale) {
+        this.logger.warn(`getCourts upstream failed, serving stale for clubId=${clubId}`);
+        return stale;
+      }
+      this.logger.warn(`getCourts failed and no stale data for clubId=${clubId}`, err);
       return null;
     }
   }
@@ -125,10 +137,12 @@ export class GetAvailabilityHandler
       await this.cache.set(key, slots, TTL_24H_MS);
       return slots;
     } catch (err) {
-      this.logger.warn(
-        `getAvailableSlots failed for clubId=${clubId} courtId=${courtId}`,
-        err,
-      );
+      const stale = await this.cache.getStale<Slot[]>(key);
+      if (stale) {
+        this.logger.warn(`getAvailableSlots upstream failed, serving stale for clubId=${clubId} courtId=${courtId}`);
+        return stale;
+      }
+      this.logger.warn(`getAvailableSlots failed and no stale data for clubId=${clubId} courtId=${courtId}`, err);
       return [];
     }
   }
