@@ -6,14 +6,17 @@ import { Club } from '../model/club';
 import { Court } from '../model/court';
 import { Slot } from '../model/slot';
 import { GetAvailabilityHandler } from './get-availability.handler';
+import { InMemoryCacheAdapter } from '../../infrastructure/cache/in-memory-cache.adapter';
 
 describe('GetAvailabilityHandler', () => {
   let handler: GetAvailabilityHandler;
   let client: FakeAlquilaTuCanchaClient;
+  let cache: InMemoryCacheAdapter;
 
   beforeEach(() => {
     client = new FakeAlquilaTuCanchaClient();
-    handler = new GetAvailabilityHandler(client);
+    cache = new InMemoryCacheAdapter();
+    handler = new GetAvailabilityHandler(client, cache);
   });
 
   it('returns the availability', async () => {
@@ -33,6 +36,40 @@ describe('GetAvailabilityHandler', () => {
       new GetAvailabilityQuery(placeId, date),
     );
 
+    expect(response).toEqual([{ id: 1, courts: [{ id: 1, available: [] }] }]);
+  });
+
+  it('does not hit the client again on a second identical query (cache hit)', async () => {
+    client.clubs = {
+      '123': [{ id: 1 }],
+    };
+    client.courts = {
+      '1': [{ id: 1 }],
+    };
+    client.slots = {
+      '1_1_2022-12-05': [],
+    };
+    const placeId = '123';
+    const date = moment('2022-12-05').toDate();
+
+    const getClubsSpy = jest.spyOn(client, 'getClubs');
+    const getCourtsSpy = jest.spyOn(client, 'getCourts');
+    const getSlotsSpy = jest.spyOn(client, 'getAvailableSlots');
+
+    // Primera consulta: cache vacío, debe pegarle al cliente.
+    await handler.execute(new GetAvailabilityQuery(placeId, date));
+    expect(getClubsSpy).toHaveBeenCalledTimes(1);
+    expect(getCourtsSpy).toHaveBeenCalledTimes(1);
+    expect(getSlotsSpy).toHaveBeenCalledTimes(1);
+
+    // Segunda consulta idéntica: debe resolverse 100% desde el cache.
+    const response = await handler.execute(
+      new GetAvailabilityQuery(placeId, date),
+    );
+
+    expect(getClubsSpy).toHaveBeenCalledTimes(1);
+    expect(getCourtsSpy).toHaveBeenCalledTimes(1);
+    expect(getSlotsSpy).toHaveBeenCalledTimes(1);
     expect(response).toEqual([{ id: 1, courts: [{ id: 1, available: [] }] }]);
   });
 });
