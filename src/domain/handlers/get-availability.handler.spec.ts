@@ -56,13 +56,11 @@ describe('GetAvailabilityHandler', () => {
     const getCourtsSpy = jest.spyOn(client, 'getCourts');
     const getSlotsSpy = jest.spyOn(client, 'getAvailableSlots');
 
-    // Primera consulta: cache vacío, debe pegarle al cliente.
     await handler.execute(new GetAvailabilityQuery(placeId, date));
     expect(getClubsSpy).toHaveBeenCalledTimes(1);
     expect(getCourtsSpy).toHaveBeenCalledTimes(1);
     expect(getSlotsSpy).toHaveBeenCalledTimes(1);
 
-    // Segunda consulta idéntica: debe resolverse 100% desde el cache.
     const response = await handler.execute(
       new GetAvailabilityQuery(placeId, date),
     );
@@ -71,6 +69,99 @@ describe('GetAvailabilityHandler', () => {
     expect(getCourtsSpy).toHaveBeenCalledTimes(1);
     expect(getSlotsSpy).toHaveBeenCalledTimes(1);
     expect(response).toEqual([{ id: 1, courts: [{ id: 1, available: [] }] }]);
+  });
+
+  it('deduplicates concurrent identical queries (avoids cache stampede)', async () => {
+    client.clubs = {
+      '123': [{ id: 1 }],
+    };
+    client.courts = {
+      '1': [{ id: 1 }],
+    };
+    client.slots = {
+      '1_1_2022-12-05': [],
+    };
+    const placeId = '123';
+    const date = moment('2022-12-05').toDate();
+
+    const getClubsSpy = jest.spyOn(client, 'getClubs');
+    const getCourtsSpy = jest.spyOn(client, 'getCourts');
+    const getSlotsSpy = jest.spyOn(client, 'getAvailableSlots');
+
+    // Disparamos 2 queries idénticas "al mismo tiempo" (sin esperar a que la primera termine antes de arrancar la segunda).
+    const [responseA, responseB] = await Promise.all([
+      handler.execute(new GetAvailabilityQuery(placeId, date)),
+      handler.execute(new GetAvailabilityQuery(placeId, date)),
+    ]);
+
+    // A pesar de haber sido 2 requests concurrentes, el cliente solo debe haber sido invocado una vez por cada nivel.
+    expect(getClubsSpy).toHaveBeenCalledTimes(1);
+    expect(getCourtsSpy).toHaveBeenCalledTimes(1);
+    expect(getSlotsSpy).toHaveBeenCalledTimes(1);
+    expect(responseA).toEqual(responseB);
+  });
+
+  it('does NOT deduplicate concurrent queries for different clubs', async () => {
+    client.clubs = {
+      '123': [{ id: 1 }],
+      '456': [{ id: 2 }],
+    };
+    client.courts = {
+      '1': [{ id: 1 }],
+      '2': [{ id: 2 }],
+    };
+    client.slots = {
+      '1_1_2022-12-05': [],
+      '2_2_2022-12-05': [],
+    };
+    const date = moment('2022-12-05').toDate();
+
+    const getClubsSpy = jest.spyOn(client, 'getClubs');
+
+    await Promise.all([
+      handler.execute(new GetAvailabilityQuery('123', date)),
+      handler.execute(new GetAvailabilityQuery('456', date)),
+    ]);
+
+    // Son placeIds distintos: cada uno debe haber generado su propia llamada, no deben haberse "pisado" entre sí.
+    expect(getClubsSpy).toHaveBeenCalledTimes(2);
+    expect(getClubsSpy).toHaveBeenCalledWith('123');
+    expect(getClubsSpy).toHaveBeenCalledWith('456');
+  });
+
+  it('deduplicates many (15) concurrent identical queries into a single call', async () => {
+    client.clubs = {
+      '123': [{ id: 1 }],
+    };
+    client.courts = {
+      '1': [{ id: 1 }],
+    };
+    client.slots = {
+      '1_1_2022-12-05': [],
+    };
+    const placeId = '123';
+    const date = moment('2022-12-05').toDate();
+
+    const getClubsSpy = jest.spyOn(client, 'getClubs');
+    const getCourtsSpy = jest.spyOn(client, 'getCourts');
+    const getSlotsSpy = jest.spyOn(client, 'getAvailableSlots');
+
+    // Simulamos 15 usuarios buscando exactamente lo mismo "al mismo tiempo" (todas disparadas antes de que la primera termine).
+    const requests = Array.from({ length: 15 }, () =>
+      handler.execute(new GetAvailabilityQuery(placeId, date)),
+    );
+    const responses = await Promise.all(requests);
+
+    // Sin importar cuántas requests concurrentes hayan llegado, solo debe haberse hecho 1 llamada real por cada nivel a la mock.
+    expect(getClubsSpy).toHaveBeenCalledTimes(1);
+    expect(getCourtsSpy).toHaveBeenCalledTimes(1);
+    expect(getSlotsSpy).toHaveBeenCalledTimes(1);
+
+    // Las 15 deben haber recibido la misma respuesta.
+    const expected = [{ id: 1, courts: [{ id: 1, available: [] }] }];
+    for (const response of responses) {
+      expect(response).toEqual(expected);
+    }
   });
 });
 

@@ -20,6 +20,10 @@ export class GetAvailabilityHandler
 {
   private readonly logger = new Logger(GetAvailabilityHandler.name);
 
+  private inFlightClubs = new Map<string, Promise<Club[]>>();
+  private inFlightCourts = new Map<number, Promise<Court[]>>();
+  private inFlightSlots = new Map<string, Promise<Slot[]>>();
+
   constructor(
     @Inject(ALQUILA_TU_CANCHA_CLIENT)
     private alquilaTuCanchaClient: AlquilaTuCanchaClient,
@@ -53,7 +57,22 @@ export class GetAvailabilityHandler
     return clubs_with_availability;
   }
 
-  private async getClubs(placeId: string): Promise<Club[]> {
+  //Clubs
+
+  private getClubs(placeId: string): Promise<Club[]> {
+    const existing = this.inFlightClubs.get(placeId);
+    if (existing) {
+      return existing;
+    }
+
+    const promise = this.resolveClubs(placeId).finally(() => {
+      this.inFlightClubs.delete(placeId);
+    });
+    this.inFlightClubs.set(placeId, promise);
+    return promise;
+  }
+
+  private async resolveClubs(placeId: string): Promise<Club[]> {
     const cachedIds = await this.cache.getClubIdsByPlace(placeId);
     if (cachedIds) {
       const cachedClubs = await Promise.all(
@@ -63,7 +82,10 @@ export class GetAvailabilityHandler
         return cachedClubs;
       }
     }
+    return this.fetchClubs(placeId);
+  }
 
+  private async fetchClubs(placeId: string): Promise<Club[]> {
     try {
       const clubs = await this.alquilaTuCanchaClient.getClubs(placeId);
       await this.cache.setClubIdsByPlace(
@@ -73,10 +95,6 @@ export class GetAvailabilityHandler
       await Promise.all(clubs.map((c) => this.cache.setClub(c)));
       return clubs;
     } catch (err) {
-      /*
-        Sin cache y sin poder consultar la mock: no hay nada que devolver para esta zona. 
-        Preferimos una lista vacía (200 con [] ) antes que tirar el request entero con un 500.
-      */
       this.logger.warn(
         `Failed to fetch clubs for placeId ${placeId}, returning empty list. ${err}`,
       );
@@ -84,12 +102,30 @@ export class GetAvailabilityHandler
     }
   }
 
-  private async getCourts(clubId: number): Promise<Court[]> {
+  //Courts
+
+  private getCourts(clubId: number): Promise<Court[]> {
+    const existing = this.inFlightCourts.get(clubId);
+    if (existing) {
+      return existing;
+    }
+
+    const promise = this.resolveCourts(clubId).finally(() => {
+      this.inFlightCourts.delete(clubId);
+    });
+    this.inFlightCourts.set(clubId, promise);
+    return promise;
+  }
+
+  private async resolveCourts(clubId: number): Promise<Court[]> {
     const cached = await this.cache.getCourts(clubId);
     if (cached) {
       return cached;
     }
+    return this.fetchCourts(clubId);
+  }
 
+  private async fetchCourts(clubId: number): Promise<Court[]> {
     try {
       const courts = await this.alquilaTuCanchaClient.getCourts(clubId);
       await this.cache.setCourts(clubId, courts);
@@ -102,7 +138,29 @@ export class GetAvailabilityHandler
     }
   }
 
-  private async getAvailableSlots(
+  //Available slots
+
+  private getAvailableSlots(
+    clubId: number,
+    courtId: number,
+    date: Date,
+  ): Promise<Slot[]> {
+    const key = this.slotsInFlightKey(clubId, courtId, date);
+    const existing = this.inFlightSlots.get(key);
+    if (existing) {
+      return existing;
+    }
+
+    const promise = this.resolveAvailableSlots(clubId, courtId, date).finally(
+      () => {
+        this.inFlightSlots.delete(key);
+      },
+    );
+    this.inFlightSlots.set(key, promise);
+    return promise;
+  }
+
+  private async resolveAvailableSlots(
     clubId: number,
     courtId: number,
     date: Date,
@@ -111,7 +169,14 @@ export class GetAvailabilityHandler
     if (cached) {
       return cached;
     }
+    return this.fetchAvailableSlots(clubId, courtId, date);
+  }
 
+  private async fetchAvailableSlots(
+    clubId: number,
+    courtId: number,
+    date: Date,
+  ): Promise<Slot[]> {
     try {
       const slots = await this.alquilaTuCanchaClient.getAvailableSlots(
         clubId,
@@ -121,11 +186,14 @@ export class GetAvailabilityHandler
       await this.cache.setAvailableSlots(clubId, courtId, date, slots);
       return slots;
     } catch (err) {
-      // Preferimos mostrar la cancha sin disponibilidad conocida antes que tirar abajo toda la respuesta de búsqueda.
       this.logger.warn(
         `Failed to fetch slots for club ${clubId}, court ${courtId}, returning empty list. ${err}`,
       );
       return [];
     }
+  }
+
+  private slotsInFlightKey(clubId: number, courtId: number, date: Date) {
+    return `${clubId}:${courtId}:${date.toISOString().slice(0, 10)}`;
   }
 }
